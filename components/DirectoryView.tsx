@@ -6,13 +6,16 @@ import {
   ChevronRight,
   Download,
   FileSpreadsheet,
+  FolderPlus,
   LayoutGrid,
+  Pencil,
   Plus,
   Rows3,
   Search,
+  Trash2,
   Upload,
 } from 'lucide-react';
-import { DirectoryParticipant } from '../types';
+import { DirectoryParticipant, ParticipantGroup } from '../types';
 import {
   formatDisplayPhone,
   formatTimestampLima,
@@ -33,13 +36,17 @@ import { IndexedPrefixCandidate, PrefixConsultationModal } from './PrefixConsult
 import {
   bulkCreateDirectoryParticipants,
   createDirectoryParticipant,
+  createParticipantGroup,
   deleteDirectoryParticipant,
+  deleteParticipantGroup,
   updateDirectoryParticipant,
+  updateParticipantGroup,
 } from '../services/firestoreService';
 import { Button } from './Button';
 
 interface DirectoryViewProps {
   participants: DirectoryParticipant[];
+  groups: ParticipantGroup[];
   defaultCountryCode: string;
   onAlert: (message: string, title?: string) => void;
   onConfirm: (title: string, message: string, onConfirm: () => void) => void;
@@ -60,6 +67,7 @@ interface ImportPreviewRow {
 
 export const DirectoryView: React.FC<DirectoryViewProps> = ({
   participants,
+  groups,
   defaultCountryCode,
   onAlert,
   onConfirm,
@@ -67,10 +75,17 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [groupFilter, setGroupFilter] = useState<'all' | 'unassigned' | string>('all');
   const [sortBy, setSortBy] = useState<'firstName' | 'lastName'>('firstName');
   const [viewMode, setViewMode] = useState<'compact' | 'normal'>('compact');
   const [currentPage, setCurrentPage] = useState(1);
   const [busy, setBusy] = useState(false);
+
+  // Group management UI
+  const [isCreatingGroup, setIsCreatingGroup] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
+  const [renameGroupName, setRenameGroupName] = useState('');
 
   // Add/Edit form modal
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -81,6 +96,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
   const [phoneNumber, setPhoneNumber] = useState('');
   const [active, setActive] = useState(true);
   const [notes, setNotes] = useState('');
+  const [participantGroupId, setParticipantGroupId] = useState('');
 
   // Paste & Import preview
   const [isPasteOpen, setIsPasteOpen] = useState(false);
@@ -142,6 +158,14 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
     const term = searchTerm.trim().toLowerCase();
     return participants
       .filter((p) => {
+        if (groupFilter === 'unassigned' && (p.groupId || '').trim() !== '') return false;
+        if (
+          groupFilter !== 'all' &&
+          groupFilter !== 'unassigned' &&
+          (p.groupId || '') !== groupFilter
+        ) {
+          return false;
+        }
         if (statusFilter === 'active' && !p.active) return false;
         if (statusFilter === 'inactive' && p.active) return false;
         if (!term) return true;
@@ -160,7 +184,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
         const fieldB = (sortBy === 'lastName' ? b.lastName || b.firstName : b.firstName).toLowerCase();
         return fieldA.localeCompare(fieldB, 'es');
       });
-  }, [participants, searchTerm, statusFilter, sortBy]);
+  }, [participants, searchTerm, statusFilter, groupFilter, sortBy]);
 
   const pageSize = viewMode === 'compact' ? 24 : 16;
   const totalPages = Math.max(1, Math.ceil(filteredParticipants.length / pageSize));
@@ -172,7 +196,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, statusFilter, sortBy, viewMode]);
+  }, [searchTerm, statusFilter, groupFilter, sortBy, viewMode]);
 
   const handleOpenWhatsAppCard = (p: DirectoryParticipant) => {
     if (!isValidPhoneNumber(p.phoneNumber, p.countryCode)) {
@@ -201,6 +225,9 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
     setPhoneNumber('');
     setActive(true);
     setNotes('');
+    setParticipantGroupId(
+      groupFilter !== 'all' && groupFilter !== 'unassigned' ? groupFilter : ''
+    );
     setIsFormOpen(true);
   };
 
@@ -212,7 +239,87 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
     setPhoneNumber(p.phoneNumber);
     setActive(p.active);
     setNotes(p.notes || '');
+    setParticipantGroupId(p.groupId || '');
     setIsFormOpen(true);
+  };
+
+  const handleCreateGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newGroupName.trim();
+    if (!clean) {
+      onAlert('Escribe un nombre para el grupo.');
+      return;
+    }
+    if (groups.some((g) => g.name.toLowerCase() === clean.toLowerCase())) {
+      onAlert(`Ya existe un grupo llamado "${clean}".`);
+      return;
+    }
+    setBusy(true);
+    try {
+      const created = await createParticipantGroup(clean);
+      setNewGroupName('');
+      setIsCreatingGroup(false);
+      setGroupFilter(created.id);
+      onNotifySaved(`Grupo "${created.name}" creado.`);
+    } catch (err) {
+      onAlert(err instanceof Error ? err.message : 'Error al crear grupo.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRenameGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renamingGroupId) return;
+    const clean = renameGroupName.trim();
+    if (!clean) {
+      onAlert('El nombre del grupo no puede estar vacío.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await updateParticipantGroup(renamingGroupId, clean);
+      setRenamingGroupId(null);
+      setRenameGroupName('');
+      onNotifySaved(`Grupo renombrado a "${clean}".`);
+    } catch (err) {
+      onAlert(err instanceof Error ? err.message : 'Error al renombrar grupo.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteGroup = (group: ParticipantGroup) => {
+    const memberIds = participants
+      .filter((p) => (p.groupId || '') === group.id)
+      .map((p) => p.id);
+    onConfirm(
+      '¿Eliminar grupo?',
+      `Se eliminará el grupo "${group.name}". Los ${memberIds.length} participantes que están dentro NO se borrarán; pasarán a "Sin grupo".`,
+      async () => {
+        setBusy(true);
+        try {
+          await deleteParticipantGroup(group.id, memberIds);
+          if (groupFilter === group.id) setGroupFilter('all');
+          onNotifySaved(`Grupo "${group.name}" eliminado.`);
+        } catch (err) {
+          onAlert(err instanceof Error ? err.message : 'Error al eliminar grupo.');
+        } finally {
+          setBusy(false);
+        }
+      }
+    );
+  };
+
+  const handleMoveParticipantGroup = async (p: DirectoryParticipant, nextGroupId: string) => {
+    try {
+      await updateDirectoryParticipant(p.id, { groupId: nextGroupId });
+      const targetName =
+        groups.find((g) => g.id === nextGroupId)?.name || 'Sin grupo';
+      onNotifySaved(`${p.firstName} movido a "${targetName}".`);
+    } catch (err) {
+      onAlert(err instanceof Error ? err.message : 'Error al mover participante.');
+    }
   };
 
   const handleSaveForm = async (e: React.FormEvent) => {
@@ -263,6 +370,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
             phoneNumber: finalPhone,
             active,
             notes: notes.trim(),
+            groupId: participantGroupId,
           });
           onNotifySaved('Participante actualizado en Firebase.');
         } else {
@@ -273,6 +381,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
             phoneNumber: finalPhone,
             active,
             notes: notes.trim(),
+            groupId: participantGroupId,
           });
           onNotifySaved('Participante guardado en Firebase.');
         }
@@ -559,6 +668,153 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
           </div>
         )}
 
+        {/* Groups Bar */}
+        <div className="mb-3 bg-white p-3 rounded-2xl border border-gray-200 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setGroupFilter('all')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                  groupFilter === 'all'
+                    ? 'bg-christmas-green text-white border-christmas-green shadow-sm'
+                    : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                }`}
+              >
+                Todos ({participants.length})
+              </button>
+
+              {groups.map((g) => {
+                const count = participants.filter((p) => (p.groupId || '') === g.id).length;
+                const isSelected = groupFilter === g.id;
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => setGroupFilter(g.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                      isSelected
+                        ? 'bg-christmas-red text-white border-christmas-red shadow-sm'
+                        : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                    }`}
+                  >
+                    {g.name} ({count})
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => setGroupFilter('unassigned')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                  groupFilter === 'unassigned'
+                    ? 'bg-amber-600 text-white border-amber-600 shadow-sm'
+                    : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
+                }`}
+              >
+                Sin grupo ({participants.filter((p) => !(p.groupId || '').trim()).length})
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {groupFilter !== 'all' &&
+                groupFilter !== 'unassigned' &&
+                (() => {
+                  const selectedGroup = groups.find((g) => g.id === groupFilter);
+                  if (!selectedGroup) return null;
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRenamingGroupId(selectedGroup.id);
+                          setRenameGroupName(selectedGroup.name);
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-700 inline-flex items-center gap-1"
+                        title="Renombrar grupo seleccionado"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>Renombrar</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteGroup(selectedGroup)}
+                        className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-red-50 hover:bg-red-100 text-christmas-red inline-flex items-center gap-1"
+                        title="Eliminar grupo seleccionado"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Eliminar grupo</span>
+                      </button>
+                    </>
+                  );
+                })()}
+
+              <button
+                type="button"
+                onClick={() => setIsCreatingGroup((v) => !v)}
+                className="px-3 py-1.5 rounded-xl text-xs font-bold bg-christmas-gold/25 hover:bg-christmas-gold/40 text-gray-900 border border-christmas-gold inline-flex items-center gap-1"
+              >
+                <FolderPlus className="w-3.5 h-3.5" />
+                <span>Nuevo grupo</span>
+              </button>
+            </div>
+          </div>
+
+          {isCreatingGroup && (
+            <form onSubmit={handleCreateGroup} className="flex flex-wrap items-center gap-2 pt-1 border-t border-gray-100">
+              <input
+                type="text"
+                value={newGroupName}
+                onChange={(e) => setNewGroupName(e.target.value)}
+                placeholder="Ej. Familia, Amigos Colegio, Amigos Oficina..."
+                maxLength={80}
+                autoFocus
+                className="flex-1 min-w-[200px] border border-gray-300 rounded-xl px-3 py-1.5 text-xs md:text-sm focus:border-christmas-green focus:outline-none"
+              />
+              <Button type="submit" variant="success" disabled={busy} className="text-xs px-3 py-1.5">
+                Crear grupo
+              </Button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsCreatingGroup(false);
+                  setNewGroupName('');
+                }}
+                className="px-3 py-1.5 rounded-xl text-xs font-bold bg-gray-100 text-gray-700 hover:bg-gray-200"
+              >
+                Cancelar
+              </button>
+            </form>
+          )}
+
+          {renamingGroupId && (
+            <form onSubmit={handleRenameGroup} className="flex flex-wrap items-center gap-2 pt-1 border-t border-gray-100">
+              <input
+                type="text"
+                value={renameGroupName}
+                onChange={(e) => setRenameGroupName(e.target.value)}
+                placeholder="Nuevo nombre del grupo..."
+                maxLength={80}
+                autoFocus
+                className="flex-1 min-w-[200px] border border-gray-300 rounded-xl px-3 py-1.5 text-xs md:text-sm focus:border-christmas-green focus:outline-none"
+              />
+              <Button type="submit" variant="primary" disabled={busy} className="text-xs px-3 py-1.5">
+                Guardar nombre
+              </Button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRenamingGroupId(null);
+                  setRenameGroupName('');
+                }}
+                className="px-3 py-1.5 rounded-xl text-xs font-bold bg-gray-100 text-gray-700 hover:bg-gray-200"
+              >
+                Cancelar
+              </button>
+            </form>
+          )}
+        </div>
+
         {/* Filters + View Mode Switcher */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 mb-4 bg-white p-3 rounded-2xl border border-gray-200 items-center">
           <div className="relative lg:col-span-5">
@@ -645,6 +901,9 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
                   countryCode={p.countryCode}
                   active={p.active}
                   notes={p.notes}
+                  groupId={p.groupId || ''}
+                  groups={groups}
+                  onChangeGroup={(gid) => void handleMoveParticipantGroup(p, gid)}
                   registrationLabel={formatTimestampLima(p.createdAt)}
                   isDuplicate={duplicateParticipantIds.has(p.id)}
                   viewMode={viewMode}
@@ -770,6 +1029,24 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
                   className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:border-christmas-green focus:outline-none"
                 />
               </div>
+            </div>
+
+            <div>
+              <label className="text-xs font-bold text-gray-600 uppercase block mb-1">
+                Grupo
+              </label>
+              <select
+                value={participantGroupId}
+                onChange={(e) => setParticipantGroupId(e.target.value)}
+                className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm bg-white focus:border-christmas-green focus:outline-none"
+              >
+                <option value="">Sin grupo</option>
+                {groups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>

@@ -68,7 +68,7 @@ service cloud.firestore {
     // 3. Entity Validation Blueprints
     function isValidParticipant(data) {
       return data.keys().hasAll(['id', 'firstName', 'lastName', 'phoneNumber', 'countryCode', 'active', 'notes', 'ownerUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'firstName', 'lastName', 'phoneNumber', 'countryCode', 'active', 'notes', 'ownerUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'firstName', 'lastName', 'phoneNumber', 'countryCode', 'active', 'notes', 'groupId', 'ownerUid', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 100
         && data.lastName is string && data.lastName.size() <= 100
@@ -76,6 +76,17 @@ service cloud.firestore {
         && data.countryCode is string && data.countryCode.size() >= 1 && data.countryCode.size() <= 8
         && data.active is bool
         && data.notes is string && data.notes.size() <= 500
+        && (!('groupId' in data) || (data.groupId is string && data.groupId.size() <= 128))
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidParticipantGroup(data) {
+      return data.keys().hasAll(['id', 'name', 'ownerUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'ownerUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
         && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -202,9 +213,34 @@ service cloud.firestore {
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'lastName', 'phoneNumber', 'countryCode', 'active', 'notes', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'lastName', 'phoneNumber', 'countryCode', 'active', 'notes', 'groupId', 'updatedAt'])
         && (isAdmin() || existing().ownerUid == request.auth.uid);
       allow delete: if isValidId(participantId)
+        && isVerifiedUser()
+        && (isAdmin() || existing().ownerUid == request.auth.uid);
+    }
+
+    match /participantGroups/{groupId} {
+      allow get: if isValidId(groupId) && isVerifiedUser() && (isAdmin() || existing().ownerUid == request.auth.uid);
+      allow list: if isVerifiedUser() && (isRootAdmin() || existing().ownerUid == request.auth.uid);
+      allow create: if isValidId(groupId)
+        && isVerifiedUser()
+        && isValidParticipantGroup(incoming())
+        && incoming().id == groupId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isValidId(groupId)
+        && isVerifiedUser()
+        && isValidParticipantGroup(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+        && (isAdmin() || existing().ownerUid == request.auth.uid);
+      allow delete: if isValidId(groupId)
         && isVerifiedUser()
         && (isAdmin() || existing().ownerUid == request.auth.uid);
     }

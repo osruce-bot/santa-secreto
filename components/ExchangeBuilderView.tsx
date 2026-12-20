@@ -28,6 +28,7 @@ import {
   ExchangeWithDetails,
   Match,
   Participant,
+  ParticipantGroup,
   WhatsAppLaunchMode,
 } from '../types';
 import {
@@ -78,6 +79,7 @@ import { WhatsAppSerialPanel } from './WhatsAppSerialPanel';
 
 interface ExchangeBuilderViewProps {
   directoryParticipants: DirectoryParticipant[];
+  groups: ParticipantGroup[];
   allExchanges: ExchangeRecord[];
   settings: AppSettings;
   loadedExchange: ExchangeWithDetails | null;
@@ -93,6 +95,7 @@ interface ExchangeBuilderViewProps {
 
 export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
   directoryParticipants,
+  groups,
   allExchanges,
   settings,
   loadedExchange,
@@ -144,6 +147,7 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
   const [currentRevealIndex, setCurrentRevealIndex] = useState<number>(0);
 
   // Assignments & tracking
+  const [selectedGroupFilter, setSelectedGroupFilter] = useState<'all' | 'unassigned' | string>('all');
   const [assignments, setAssignments] = useState<ExchangeAssignment[]>([]);
   const [resultsTab, setResultsTab] = useState<'whatsapp' | 'cards'>('whatsapp');
   const [commFilter, setCommFilter] = useState<'all' | 'pendiente' | 'abierto' | 'confirmado'>('all');
@@ -323,9 +327,17 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
     [directoryParticipants]
   );
 
+  const groupFilteredDirectory = useMemo(() => {
+    return activeDirectory.filter((p) => {
+      if (selectedGroupFilter === 'unassigned') return !(p.groupId || '').trim();
+      if (selectedGroupFilter !== 'all') return (p.groupId || '') === selectedGroupFilter;
+      return true;
+    });
+  }, [activeDirectory, selectedGroupFilter]);
+
   const filteredDirectory = useMemo(() => {
     const q = directorySearch.trim().toLowerCase();
-    return activeDirectory
+    return groupFilteredDirectory
       .filter((p) => {
         if (directoryFilter === 'selected' && !selectedIds.includes(p.id)) return false;
         if (directoryFilter === 'unselected' && selectedIds.includes(p.id)) return false;
@@ -342,7 +354,7 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
         const valB = (directorySort === 'lastName' ? b.lastName || b.firstName : b.firstName).toLowerCase();
         return valA.localeCompare(valB, 'es');
       });
-  }, [activeDirectory, directorySearch, directoryFilter, directorySort, selectedIds]);
+  }, [groupFilteredDirectory, directorySearch, directoryFilter, directorySort, selectedIds]);
 
   useEffect(() => {
     if (!openAssignMenuId && !openSelectMenuId) return;
@@ -521,10 +533,48 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
     markDirty();
   };
 
+  const handleSelectGroupForMix = (nextGroup: 'all' | 'unassigned' | string) => {
+    setSelectedGroupFilter(nextGroup);
+    if (assignmentsLocked) return;
+
+    if (nextGroup === 'all') return;
+
+    const matching = activeDirectory.filter((d) =>
+      nextGroup === 'unassigned'
+        ? !(d.groupId || '').trim()
+        : (d.groupId || '') === nextGroup
+    );
+    const newSnapMap = { ...snapshots };
+    const ids = matching.map((d) => {
+      if (!newSnapMap[d.id]) {
+        newSnapMap[d.id] = {
+          id: d.id,
+          firstName: d.firstName,
+          lastName: d.lastName,
+          phoneNumber: d.phoneNumber,
+          countryCode: d.countryCode,
+          forcedReceiverId: '',
+          ownerUid: d.ownerUid,
+        };
+      }
+      return d.id;
+    });
+    setSnapshots(newSnapMap);
+    setSelectedIds(ids);
+    markDirty();
+
+    if (!titleCustomized) {
+      const grp = groups.find((g) => g.id === nextGroup);
+      if (grp) {
+        setTitle(`Intercambio ${grp.name} ${year}`);
+      }
+    }
+  };
+
   const handleSelectAll = () => {
     if (assignmentsLocked) return;
     const newSnapMap = { ...snapshots };
-    const ids = activeDirectory.map((d) => {
+    const ids = groupFilteredDirectory.map((d) => {
       if (!newSnapMap[d.id]) {
         newSnapMap[d.id] = {
           id: d.id,
@@ -2582,6 +2632,56 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
             </Button>
           </div>
         </div>
+
+        {/* Group Selector for Mix */}
+        {groups.length > 0 && (
+          <div className="mb-3 bg-white p-3 rounded-2xl border border-gray-200 space-y-1.5">
+            <div className="text-[11px] font-bold uppercase text-gray-500">
+              Filtrar y seleccionar por grupo (el sorteo se hará solo entre los elegidos):
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleSelectGroupForMix('all')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                  selectedGroupFilter === 'all'
+                    ? 'bg-christmas-green text-white border-christmas-green shadow-sm'
+                    : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                }`}
+              >
+                Todos ({activeDirectory.length})
+              </button>
+              {groups.map((g) => {
+                const count = activeDirectory.filter((p) => (p.groupId || '') === g.id).length;
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => handleSelectGroupForMix(g.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                      selectedGroupFilter === g.id
+                        ? 'bg-christmas-red text-white border-christmas-red shadow-sm'
+                        : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                    }`}
+                  >
+                    {g.name} ({count})
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => handleSelectGroupForMix('unassigned')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                  selectedGroupFilter === 'unassigned'
+                    ? 'bg-amber-600 text-white border-amber-600 shadow-sm'
+                    : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
+                }`}
+              >
+                Sin grupo ({activeDirectory.filter((p) => !(p.groupId || '').trim()).length})
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Directory Search, Filters, Select All/None */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 mb-4 bg-white p-3 rounded-2xl border border-gray-200 items-center">

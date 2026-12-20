@@ -1,0 +1,6 @@
+{
+  "firestore": {
+    "database": "ai-studio-santasecretoai-4a431cc7-4c28-44ec-841d-43195fbe3d30",
+    "rules": "firestore.rules"
+  }
+}

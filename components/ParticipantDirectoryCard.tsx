@@ -6,6 +6,7 @@ import {
   MoreVertical,
 } from 'lucide-react';
 import { formatDisplayPhone, isValidPhoneNumber } from '../utils/formatters';
+import { ParticipantGroup } from '../types';
 
 export interface DirectoryCardMenuItem {
   label: string;
@@ -21,6 +22,9 @@ interface ParticipantDirectoryCardProps {
   countryCode: string;
   active: boolean;
   notes?: string;
+  groupId?: string;
+  groups?: ParticipantGroup[];
+  onChangeGroup?: (groupId: string) => void;
   registrationLabel?: string;
   isDuplicate?: boolean;
   viewMode: 'compact' | 'normal';
@@ -50,6 +54,9 @@ export const ParticipantDirectoryCard: React.FC<ParticipantDirectoryCardProps> =
   countryCode,
   active,
   notes,
+  groupId = '',
+  groups,
+  onChangeGroup,
   registrationLabel,
   isDuplicate = false,
   viewMode,
@@ -238,6 +245,24 @@ export const ParticipantDirectoryCard: React.FC<ParticipantDirectoryCardProps> =
             >
               Dup
             </span>
+          )}
+
+          {groups && onChangeGroup && (
+            <select
+              value={groupId}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => onChangeGroup(e.target.value)}
+              title="Mover participante de grupo"
+              aria-label={`Grupo de ${fullName}`}
+              className="text-[10px] font-bold px-1.5 py-0.5 rounded-md border border-gray-200 bg-gray-50 text-gray-700 hover:border-christmas-green focus:outline-none max-w-[115px] truncate cursor-pointer"
+            >
+              <option value="">Sin grupo</option>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
           )}
         </div>
 

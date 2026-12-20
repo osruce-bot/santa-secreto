@@ -7,6 +7,7 @@ import {
   ExchangeRecord,
   ExchangeWithDetails,
   NavSection,
+  ParticipantGroup,
 } from './types';
 import { DEFAULT_WHATSAPP_TEMPLATE, LIMA_TIMEZONE } from './utils/formatters';
 import {
@@ -14,6 +15,7 @@ import {
   getExchangeDetails,
   subscribeDirectoryParticipants,
   subscribeExchanges,
+  subscribeParticipantGroups,
   subscribeSettings,
   syncOwnUserProfile,
 } from './services/firestoreService';
@@ -44,6 +46,7 @@ export default function App() {
 
   // Firestore synced state
   const [directoryParticipants, setDirectoryParticipants] = useState<DirectoryParticipant[]>([]);
+  const [participantGroups, setParticipantGroups] = useState<ParticipantGroup[]>([]);
   const [exchanges, setExchanges] = useState<ExchangeRecord[]>([]);
   const [settings, setSettings] = useState<AppSettings>({
     id: 'global',
@@ -169,6 +172,11 @@ export default function App() {
       (err) => showAlert(err.message, 'Error de Firestore')
     );
 
+    const unsubGroups = subscribeParticipantGroups(
+      (list) => setParticipantGroups(list),
+      (err) => showAlert(err.message, 'Error de Firestore')
+    );
+
     const unsubEx = subscribeExchanges(
       (list) => setExchanges(list),
       (err) => showAlert(err.message, 'Error de Firestore')
@@ -184,6 +192,7 @@ export default function App() {
 
     return () => {
       unsubDir();
+      unsubGroups();
       unsubEx();
       unsubSet();
     };
@@ -355,6 +364,7 @@ export default function App() {
             {activeSection === 'nuevo' && (
               <ExchangeBuilderView
                 directoryParticipants={directoryParticipants}
+                groups={participantGroups}
                 allExchanges={exchanges}
                 settings={settings}
                 loadedExchange={loadedExchange}
@@ -372,6 +382,7 @@ export default function App() {
             {activeSection === 'directorio' && (
               <DirectoryView
                 participants={directoryParticipants}
+                groups={participantGroups}
                 defaultCountryCode={settings.defaultCountryCode}
                 onAlert={showAlert}
                 onConfirm={showConfirm}

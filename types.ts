@@ -40,6 +40,14 @@ export type NavSection =
   | 'historial'
   | 'configuracion';
 
+export interface ParticipantGroup {
+  id: string;
+  name: string;
+  ownerUid: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface DirectoryParticipant {
   id: string;
   firstName: string;
@@ -48,6 +56,7 @@ export interface DirectoryParticipant {
   countryCode: string;
   active: boolean;
   notes: string;
+  groupId?: string;
   ownerUid: string;
   createdAt?: unknown;
   updatedAt?: unknown;

@@ -23,6 +23,7 @@ import {
   ExchangeParticipantSnapshot,
   ExchangeRecord,
   ExchangeWithDetails,
+  ParticipantGroup,
   UserProfile,
 } from '../types';
 import {
@@ -221,6 +222,103 @@ export async function deleteAuthorizedUser(uid: string): Promise<void> {
   }
 }
 
+// ---------- Participant Groups ----------
+
+export function subscribeParticipantGroups(
+  onData: (list: ParticipantGroup[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    onData([]);
+    return () => {};
+  }
+  const path = 'participantGroups';
+  const q = isRootAdminEmail(user.email)
+    ? query(collection(db, path))
+    : query(collection(db, path), where('ownerUid', '==', user.uid));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => d.data() as ParticipantGroup)
+        .sort((a, b) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base' }));
+      onData(items);
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function createParticipantGroup(name: string): Promise<ParticipantGroup> {
+  const user = requireUser();
+  const cleanName = clampStr(name, 80);
+  if (!cleanName) {
+    throw new Error('El nombre del grupo no puede estar vacío.');
+  }
+  const id = generateSafeId('grp');
+  const path = `participantGroups/${id}`;
+  const payload = {
+    id,
+    name: cleanName,
+    ownerUid: user.uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'participantGroups', id), payload);
+    return payload;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateParticipantGroup(id: string, name: string): Promise<void> {
+  requireUser();
+  const cleanName = clampStr(name, 80);
+  if (!cleanName) {
+    throw new Error('El nombre del grupo no puede estar vacío.');
+  }
+  const path = `participantGroups/${id}`;
+  try {
+    await updateDoc(doc(db, 'participantGroups', id), {
+      name: cleanName,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteParticipantGroup(
+  id: string,
+  memberParticipantIds: string[]
+): Promise<void> {
+  requireUser();
+  const path = `participantGroups/${id}`;
+  try {
+    const chunkSize = 350;
+    for (let i = 0; i < memberParticipantIds.length; i += chunkSize) {
+      const chunk = memberParticipantIds.slice(i, i + chunkSize);
+      const batch = writeBatch(db);
+      for (const pid of chunk) {
+        batch.update(doc(db, 'participants', pid), {
+          groupId: '',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+    await deleteDoc(doc(db, 'participantGroups', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 // ---------- Participants Directory ----------
 
 export function subscribeDirectoryParticipants(
@@ -258,6 +356,7 @@ export async function createDirectoryParticipant(input: {
   countryCode: string;
   active?: boolean;
   notes?: string;
+  groupId?: string;
 }): Promise<DirectoryParticipant> {
   const user = requireUser();
   const id = clampStr(input.id || generateSafeId('part'), 128);
@@ -270,6 +369,7 @@ export async function createDirectoryParticipant(input: {
     countryCode: clampStr(input.countryCode || '+51', 8) || '+51',
     active: input.active ?? true,
     notes: clampStr(input.notes, 500),
+    groupId: clampStr(input.groupId, 128),
     ownerUid: user.uid,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -285,7 +385,12 @@ export async function createDirectoryParticipant(input: {
 
 export async function updateDirectoryParticipant(
   id: string,
-  updates: Partial<Pick<DirectoryParticipant, 'firstName' | 'lastName' | 'phoneNumber' | 'countryCode' | 'active' | 'notes'>>
+  updates: Partial<
+    Pick<
+      DirectoryParticipant,
+      'firstName' | 'lastName' | 'phoneNumber' | 'countryCode' | 'active' | 'notes' | 'groupId'
+    >
+  >
 ): Promise<void> {
   requireUser();
   const path = `participants/${id}`;
@@ -298,6 +403,7 @@ export async function updateDirectoryParticipant(
   if (updates.countryCode !== undefined) cleanUpdates.countryCode = clampStr(updates.countryCode, 8) || '+51';
   if (updates.active !== undefined) cleanUpdates.active = Boolean(updates.active);
   if (updates.notes !== undefined) cleanUpdates.notes = clampStr(updates.notes, 500);
+  if (updates.groupId !== undefined) cleanUpdates.groupId = clampStr(updates.groupId, 128);
 
   try {
     await updateDoc(doc(db, 'participants', id), cleanUpdates);
@@ -324,6 +430,7 @@ export async function bulkCreateDirectoryParticipants(
     countryCode: string;
     notes?: string;
     active?: boolean;
+    groupId?: string;
   }>
 ): Promise<number> {
   const user = requireUser();
@@ -345,6 +452,7 @@ export async function bulkCreateDirectoryParticipants(
           countryCode: clampStr(item.countryCode || '+51', 8) || '+51',
           active: item.active ?? true,
           notes: clampStr(item.notes, 500),
+          groupId: clampStr(item.groupId, 128),
           ownerUid: user.uid,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),

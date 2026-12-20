@@ -86,6 +86,8 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
   const [newGroupName, setNewGroupName] = useState('');
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
   const [renameGroupName, setRenameGroupName] = useState('');
+  const [draggedParticipantId, setDraggedParticipantId] = useState<string | null>(null);
+  const [dragOverGroupId, setDragOverGroupId] = useState<string | null>(null);
 
   // Add/Edit form modal
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -687,15 +689,35 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
               {groups.map((g) => {
                 const count = participants.filter((p) => (p.groupId || '') === g.id).length;
                 const isSelected = groupFilter === g.id;
+                const isDropTarget = dragOverGroupId === g.id;
                 return (
                   <button
                     key={g.id}
                     type="button"
                     onClick={() => setGroupFilter(g.id)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
-                      isSelected
-                        ? 'bg-christmas-red text-white border-christmas-red shadow-sm'
-                        : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      if (dragOverGroupId !== g.id) setDragOverGroupId(g.id);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverGroupId === g.id) setDragOverGroupId(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setDragOverGroupId(null);
+                      const pid = e.dataTransfer.getData('text/plain') || draggedParticipantId;
+                      setDraggedParticipantId(null);
+                      const targetP = participants.find((p) => p.id === pid);
+                      if (targetP && (targetP.groupId || '') !== g.id) {
+                        void handleMoveParticipantGroup(targetP, g.id);
+                      }
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+                      isDropTarget
+                        ? 'ring-2 ring-christmas-gold scale-105 bg-christmas-gold/25 text-gray-900 border-christmas-gold shadow-md'
+                        : isSelected
+                          ? 'bg-christmas-red text-white border-christmas-red shadow-sm'
+                          : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
                     }`}
                   >
                     {g.name} ({count})
@@ -706,10 +728,29 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
               <button
                 type="button"
                 onClick={() => setGroupFilter('unassigned')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
-                  groupFilter === 'unassigned'
-                    ? 'bg-amber-600 text-white border-amber-600 shadow-sm'
-                    : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  if (dragOverGroupId !== 'unassigned') setDragOverGroupId('unassigned');
+                }}
+                onDragLeave={() => {
+                  if (dragOverGroupId === 'unassigned') setDragOverGroupId(null);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOverGroupId(null);
+                  const pid = e.dataTransfer.getData('text/plain') || draggedParticipantId;
+                  setDraggedParticipantId(null);
+                  const targetP = participants.find((p) => p.id === pid);
+                  if (targetP && (targetP.groupId || '') !== '') {
+                    void handleMoveParticipantGroup(targetP, '');
+                  }
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+                  dragOverGroupId === 'unassigned'
+                    ? 'ring-2 ring-christmas-gold scale-105 bg-christmas-gold/25 text-gray-900 border-christmas-gold shadow-md'
+                    : groupFilter === 'unassigned'
+                      ? 'bg-amber-600 text-white border-amber-600 shadow-sm'
+                      : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
                 }`}
               >
                 Sin grupo ({participants.filter((p) => !(p.groupId || '').trim()).length})
@@ -759,6 +800,12 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
               </button>
             </div>
           </div>
+
+          {groups.length > 0 && (
+            <div className="text-[11px] text-gray-500">
+              Arrastra cualquier tarjeta sobre un grupo de arriba para moverla (o usa el selector en la tarjeta).
+            </div>
+          )}
 
           {isCreatingGroup && (
             <form onSubmit={handleCreateGroup} className="flex flex-wrap items-center gap-2 pt-1 border-t border-gray-100">
@@ -907,6 +954,16 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
                   registrationLabel={formatTimestampLima(p.createdAt)}
                   isDuplicate={duplicateParticipantIds.has(p.id)}
                   viewMode={viewMode}
+                  draggable={groups.length > 0}
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData('text/plain', p.id);
+                    e.dataTransfer.effectAllowed = 'move';
+                    setDraggedParticipantId(p.id);
+                  }}
+                  onDragEnd={() => {
+                    setDraggedParticipantId(null);
+                    setDragOverGroupId(null);
+                  }}
                   disabled={busy}
                   onWhatsAppClick={() => handleOpenWhatsAppCard(p)}
                   menuItems={[

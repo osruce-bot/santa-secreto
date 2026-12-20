@@ -28,6 +28,9 @@ interface ParticipantDirectoryCardProps {
   registrationLabel?: string;
   isDuplicate?: boolean;
   viewMode: 'compact' | 'normal';
+  draggable?: boolean;
+  onDragStart?: (e: React.DragEvent<HTMLDivElement>) => void;
+  onDragEnd?: () => void;
   selectable?: boolean;
   selected?: boolean;
   disabled?: boolean;
@@ -60,6 +63,9 @@ export const ParticipantDirectoryCard: React.FC<ParticipantDirectoryCardProps> =
   registrationLabel,
   isDuplicate = false,
   viewMode,
+  draggable = false,
+  onDragStart,
+  onDragEnd,
   selectable = false,
   selected = false,
   disabled = false,
@@ -97,6 +103,9 @@ export const ParticipantDirectoryCard: React.FC<ParticipantDirectoryCardProps> =
 
   return (
     <div
+      draggable={draggable && !disabled}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
       onClick={() => {
         if (selectable && !disabled && onToggleSelect) {
           onToggleSelect();
@@ -104,7 +113,7 @@ export const ParticipantDirectoryCard: React.FC<ParticipantDirectoryCardProps> =
       }}
       className={`relative rounded-xl border transition-all flex flex-col justify-between ${
         isCompact ? 'p-2.5 gap-1.5 min-h-[88px]' : 'p-3.5 gap-2 min-h-[112px]'
-      } ${selectable && !disabled ? 'cursor-pointer select-none' : ''} ${
+      } ${selectable && !disabled ? 'cursor-pointer select-none' : draggable && !disabled ? 'cursor-grab active:cursor-grabbing' : ''} ${
         menuOpen ? 'z-30' : 'z-0'
       } ${cardSurface}`}
     >

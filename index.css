@@ -7,13 +7,13 @@
   --color-christmas-gold: #F8B229;
   --color-christmas-cream: #F1F1F1;
   --color-christmas-snow: #FFFFFF;
-  --font-sans: 'Play', sans-serif;
-  --font-serif: 'Play', sans-serif;
-  --font-mono: 'Play', sans-serif;
+  --font-sans: 'Plus Jakarta Sans', sans-serif;
+  --font-serif: 'Plus Jakarta Sans', sans-serif;
+  --font-mono: 'Plus Jakarta Sans', sans-serif;
 }
 
 *, ::before, ::after, html, body, input, select, textarea, button, code, pre {
-  font-family: 'Play', sans-serif;
+  font-family: 'Plus Jakarta Sans', sans-serif;
 }
 
 @keyframes snowfall {
@@ -26,7 +26,7 @@
   position: fixed;
   color: #fff;
   font-size: 1em;
-  font-family: 'Play', sans-serif;
+  font-family: 'Plus Jakarta Sans', sans-serif;
   text-shadow: 0 0 1px #000;
   z-index: 0;
   pointer-events: none;

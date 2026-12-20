@@ -1,0 +1,996 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { read, utils } from 'xlsx';
+import {
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  FileSpreadsheet,
+  LayoutGrid,
+  Plus,
+  Rows3,
+  Search,
+  Upload,
+} from 'lucide-react';
+import { DirectoryParticipant } from '../types';
+import {
+  formatDisplayPhone,
+  formatTimestampLima,
+  getFullE164Digits,
+  isValidPhoneNumber,
+  normalizeCountryCode,
+  normalizePhoneInput,
+} from '../utils/formatters';
+import {
+  ParsedContactEntry,
+  parsePastedContacts,
+  parseSpreadsheetRows,
+} from '../utils/contactImportParser';
+import { openWhatsAppConversation } from '../utils/whatsappLauncher';
+import { exportDirectoryToSpreadsheet } from '../utils/exportUtils';
+import { ParticipantDirectoryCard } from './ParticipantDirectoryCard';
+import { IndexedPrefixCandidate, PrefixConsultationModal } from './PrefixConsultationModal';
+import {
+  bulkCreateDirectoryParticipants,
+  createDirectoryParticipant,
+  deleteDirectoryParticipant,
+  updateDirectoryParticipant,
+} from '../services/firestoreService';
+import { Button } from './Button';
+
+interface DirectoryViewProps {
+  participants: DirectoryParticipant[];
+  defaultCountryCode: string;
+  onAlert: (message: string, title?: string) => void;
+  onConfirm: (title: string, message: string, onConfirm: () => void) => void;
+  onNotifySaved: (msg: string) => void;
+}
+
+interface ImportPreviewRow {
+  firstName: string;
+  lastName: string;
+  countryCode: string;
+  phoneNumber: string;
+  phoneDisplay: string;
+  notes: string;
+  isDuplicate: boolean;
+  hasPhoneWarning: boolean;
+  include: boolean;
+}
+
+export const DirectoryView: React.FC<DirectoryViewProps> = ({
+  participants,
+  defaultCountryCode,
+  onAlert,
+  onConfirm,
+  onNotifySaved,
+}) => {
+  const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [sortBy, setSortBy] = useState<'firstName' | 'lastName'>('firstName');
+  const [viewMode, setViewMode] = useState<'compact' | 'normal'>('compact');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [busy, setBusy] = useState(false);
+
+  // Add/Edit form modal
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [isFormOpen, setIsFormOpen] = useState(false);
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [countryCode, setCountryCode] = useState(defaultCountryCode || '+51');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [active, setActive] = useState(true);
+  const [notes, setNotes] = useState('');
+
+  // Paste & Import preview
+  const [isPasteOpen, setIsPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState('');
+  const [pendingParsedEntries, setPendingParsedEntries] = useState<ParsedContactEntry[] | null>(null);
+  const [prefixCandidates, setPrefixCandidates] = useState<IndexedPrefixCandidate[] | null>(null);
+  const [previewRows, setPreviewRows] = useState<ImportPreviewRow[] | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Existing duplicate index
+  const existingPhones = useMemo(() => {
+    const map = new Map<string, string>();
+    participants.forEach((p) => {
+      const full = getFullE164Digits(p.phoneNumber, p.countryCode);
+      if (full) map.set(full, `${p.firstName} ${p.lastName}`.trim());
+    });
+    return map;
+  }, [participants]);
+
+  const existingNames = useMemo(() => {
+    const set = new Set<string>();
+    participants.forEach((p) => {
+      const full = `${p.firstName} ${p.lastName}`.trim().toLowerCase();
+      if (full) set.add(full);
+    });
+    return set;
+  }, [participants]);
+
+  const duplicateParticipantIds = useMemo(() => {
+    const dupIds = new Set<string>();
+    const byPhone = new Map<string, string[]>();
+    const byName = new Map<string, string[]>();
+
+    participants.forEach((p) => {
+      const phoneKey = getFullE164Digits(p.phoneNumber, p.countryCode);
+      if (phoneKey) {
+        const list = byPhone.get(phoneKey) || [];
+        list.push(p.id);
+        byPhone.set(phoneKey, list);
+      }
+      const nameKey = `${p.firstName} ${p.lastName}`.trim().toLowerCase();
+      if (nameKey) {
+        const list = byName.get(nameKey) || [];
+        list.push(p.id);
+        byName.set(nameKey, list);
+      }
+    });
+
+    byPhone.forEach((ids) => {
+      if (ids.length > 1) ids.forEach((id) => dupIds.add(id));
+    });
+    byName.forEach((ids) => {
+      if (ids.length > 1) ids.forEach((id) => dupIds.add(id));
+    });
+    return dupIds;
+  }, [participants]);
+
+  const filteredParticipants = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    return participants
+      .filter((p) => {
+        if (statusFilter === 'active' && !p.active) return false;
+        if (statusFilter === 'inactive' && p.active) return false;
+        if (!term) return true;
+        const fullName = `${p.firstName} ${p.lastName}`.toLowerCase();
+        const fullPhone = formatDisplayPhone(p.phoneNumber, p.countryCode).toLowerCase();
+        return (
+          p.firstName.toLowerCase().includes(term) ||
+          p.lastName.toLowerCase().includes(term) ||
+          fullName.includes(term) ||
+          p.phoneNumber.toLowerCase().includes(term) ||
+          fullPhone.includes(term)
+        );
+      })
+      .sort((a, b) => {
+        const fieldA = (sortBy === 'lastName' ? a.lastName || a.firstName : a.firstName).toLowerCase();
+        const fieldB = (sortBy === 'lastName' ? b.lastName || b.firstName : b.firstName).toLowerCase();
+        return fieldA.localeCompare(fieldB, 'es');
+      });
+  }, [participants, searchTerm, statusFilter, sortBy]);
+
+  const pageSize = viewMode === 'compact' ? 24 : 16;
+  const totalPages = Math.max(1, Math.ceil(filteredParticipants.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedParticipants = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredParticipants.slice(start, start + pageSize);
+  }, [filteredParticipants, safePage, pageSize]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, statusFilter, sortBy, viewMode]);
+
+  const handleOpenWhatsAppCard = (p: DirectoryParticipant) => {
+    if (!isValidPhoneNumber(p.phoneNumber, p.countryCode)) {
+      onAlert(
+        `El participante ${p.firstName} ${p.lastName} no tiene un número de celular válido registrado.`,
+        'Celular inválido'
+      );
+      return;
+    }
+    const res = openWhatsAppConversation({
+      phoneNumber: p.phoneNumber,
+      countryCode: p.countryCode,
+      message: '',
+      mode: 'web',
+    });
+    if (res.blockedByBrowser) {
+      onAlert('El navegador bloqueó la apertura de WhatsApp Web. Permite ventanas emergentes para este sitio.');
+    }
+  };
+
+  const openNewModal = () => {
+    setEditingId(null);
+    setFirstName('');
+    setLastName('');
+    setCountryCode(defaultCountryCode || '+51');
+    setPhoneNumber('');
+    setActive(true);
+    setNotes('');
+    setIsFormOpen(true);
+  };
+
+  const openEditModal = (p: DirectoryParticipant) => {
+    setEditingId(p.id);
+    setFirstName(p.firstName);
+    setLastName(p.lastName);
+    setCountryCode(p.countryCode || '+51');
+    setPhoneNumber(p.phoneNumber);
+    setActive(p.active);
+    setNotes(p.notes || '');
+    setIsFormOpen(true);
+  };
+
+  const handleSaveForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanFirst = firstName.trim();
+    const cleanLast = lastName.trim();
+    if (!cleanFirst) {
+      onAlert('El nombre es obligatorio.');
+      return;
+    }
+
+    const norm = normalizePhoneInput(phoneNumber, countryCode);
+    const explicitCodeInPhone = /^\s*(?:\+|\(\s*\+|00)/.test(phoneNumber);
+    const finalCode = normalizeCountryCode(
+      explicitCodeInPhone ? norm.countryCode : countryCode || norm.countryCode
+    );
+    const finalPhone = norm.phoneNumber;
+
+    if (finalPhone && !isValidPhoneNumber(finalPhone, finalCode)) {
+      onAlert(
+        finalCode === '+51'
+          ? 'Para Perú (+51), ingresa un celular válido de 9 dígitos que empiece con 9.'
+          : 'El número de celular debe contener entre 7 y 15 dígitos.'
+      );
+      return;
+    }
+
+    // Check duplicate against other participants
+    const fullE164 = getFullE164Digits(finalPhone, finalCode);
+    const duplicateByPhone = participants.find(
+      (p) => p.id !== editingId && fullE164 && getFullE164Digits(p.phoneNumber, p.countryCode) === fullE164
+    );
+    const fullNameLower = `${cleanFirst} ${cleanLast}`.trim().toLowerCase();
+    const duplicateByName = participants.find(
+      (p) =>
+        p.id !== editingId &&
+        `${p.firstName} ${p.lastName}`.trim().toLowerCase() === fullNameLower
+    );
+
+    const doSave = async () => {
+      setBusy(true);
+      try {
+        if (editingId) {
+          await updateDirectoryParticipant(editingId, {
+            firstName: cleanFirst,
+            lastName: cleanLast,
+            countryCode: finalCode,
+            phoneNumber: finalPhone,
+            active,
+            notes: notes.trim(),
+          });
+          onNotifySaved('Participante actualizado en Firebase.');
+        } else {
+          await createDirectoryParticipant({
+            firstName: cleanFirst,
+            lastName: cleanLast,
+            countryCode: finalCode,
+            phoneNumber: finalPhone,
+            active,
+            notes: notes.trim(),
+          });
+          onNotifySaved('Participante guardado en Firebase.');
+        }
+        setIsFormOpen(false);
+      } catch (err) {
+        onAlert(err instanceof Error ? err.message : 'Error al guardar participante.');
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    if (duplicateByPhone || duplicateByName) {
+      const reason = duplicateByPhone
+        ? `Ya existe "${duplicateByPhone.firstName} ${duplicateByPhone.lastName}" con el mismo número de celular.`
+        : `Ya existe un participante llamado "${cleanFirst} ${cleanLast}".`;
+      onConfirm('Posible registro duplicado', `${reason} ¿Deseas guardarlo de todas formas?`, doSave);
+      return;
+    }
+
+    await doSave();
+  };
+
+  const handleToggleActive = async (p: DirectoryParticipant) => {
+    setBusy(true);
+    try {
+      await updateDirectoryParticipant(p.id, { active: !p.active });
+      onNotifySaved(p.active ? 'Participante marcado como inactivo.' : 'Participante activado.');
+    } catch (err) {
+      onAlert(err instanceof Error ? err.message : 'Error al cambiar estado.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = (p: DirectoryParticipant) => {
+    onConfirm(
+      '¿Eliminar participante?',
+      `Se eliminará a "${p.firstName} ${p.lastName}". Los intercambios anteriores conservarán su copia histórica sin verse afectados.`,
+      async () => {
+        setBusy(true);
+        try {
+          await deleteDirectoryParticipant(p.id);
+          onNotifySaved('Participante eliminado del directorio.');
+        } catch (err) {
+          onAlert(err instanceof Error ? err.message : 'Error al eliminar participante.');
+        } finally {
+          setBusy(false);
+        }
+      }
+    );
+  };
+
+  const buildPreviewFromEntries = (entries: ParsedContactEntry[]) => {
+    const seenPhones = new Set<string>();
+    const seenNames = new Set<string>();
+
+    const mapped: ImportPreviewRow[] = entries
+      .filter((r) => r.firstName.trim() !== '')
+      .map((r) => {
+        const finalCode = normalizeCountryCode(r.countryCode || defaultCountryCode || '+51');
+        const finalPhone = r.phoneNumber.replace(/\D/g, '');
+        const fullE164 = getFullE164Digits(finalPhone, finalCode);
+        const nameKey = `${r.firstName} ${r.lastName}`.trim().toLowerCase();
+        const isDuplicate =
+          Boolean(fullE164 && (existingPhones.has(fullE164) || seenPhones.has(fullE164))) ||
+          existingNames.has(nameKey) ||
+          seenNames.has(nameKey);
+
+        if (fullE164) seenPhones.add(fullE164);
+        if (nameKey) seenNames.add(nameKey);
+
+        const hasPhoneWarning = !finalPhone || !isValidPhoneNumber(finalPhone, finalCode);
+        const phoneDisplay = finalPhone ? `${finalCode} ${finalPhone}`.trim() : '';
+
+        return {
+          firstName: r.firstName.trim(),
+          lastName: r.lastName.trim(),
+          countryCode: finalCode,
+          phoneNumber: finalPhone,
+          phoneDisplay,
+          notes: r.notes.trim(),
+          isDuplicate,
+          hasPhoneWarning,
+          include: !isDuplicate,
+        };
+      });
+
+    if (mapped.length === 0) {
+      onAlert('No se encontraron registros válidos para importar.');
+      return;
+    }
+
+    setPreviewRows(mapped);
+  };
+
+  const processParsedEntries = (entries: ParsedContactEntry[]) => {
+    const valid = entries.filter((e) => e.firstName.trim() !== '');
+    if (valid.length === 0) {
+      onAlert('No se encontraron registros válidos para importar.');
+      return;
+    }
+
+    const candidates: IndexedPrefixCandidate[] = valid
+      .map((entry, originalIndex) => ({ originalIndex, entry }))
+      .filter((item) => item.entry.needsPrefixConfirmation);
+
+    if (candidates.length > 0) {
+      setPendingParsedEntries(valid);
+      setPrefixCandidates(candidates);
+      return;
+    }
+
+    buildPreviewFromEntries(valid);
+  };
+
+  const handleConfirmPrefixes = (
+    resolved: Array<{ originalIndex: number; countryCode: string; phoneNumber: string }>
+  ) => {
+    if (!pendingParsedEntries) return;
+    const byIndex = new Map(resolved.map((r) => [r.originalIndex, r]));
+    const updated = pendingParsedEntries.map((entry, idx) => {
+      const match = byIndex.get(idx);
+      if (!match) return entry;
+      return {
+        ...entry,
+        countryCode: match.countryCode,
+        phoneNumber: match.phoneNumber,
+        needsPrefixConfirmation: false,
+      };
+    });
+    setPendingParsedEntries(null);
+    setPrefixCandidates(null);
+    buildPreviewFromEntries(updated);
+  };
+
+  const handlePastePrepare = () => {
+    if (!pasteText.trim()) return;
+    const parsed = parsePastedContacts(pasteText, defaultCountryCode || '+51');
+    setIsPasteOpen(false);
+    setPasteText('');
+    processParsedEntries(parsed);
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const data = await file.arrayBuffer();
+      const workbook = read(data);
+      const sheet = workbook.Sheets[workbook.SheetNames[0]];
+      const rows = utils.sheet_to_json(sheet, { header: 1 }) as unknown[][];
+      const parsed = parseSpreadsheetRows(rows, defaultCountryCode || '+51');
+      processParsedEntries(parsed);
+    } catch (err) {
+      console.error(err);
+      onAlert('Error al leer el archivo Excel o CSV.');
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const syncPreviewRowPhone = (row: ImportPreviewRow, rawPhoneDisplay: string): ImportPreviewRow => {
+    const trimmed = rawPhoneDisplay.trim();
+    if (!trimmed) {
+      return {
+        ...row,
+        phoneDisplay: '',
+        phoneNumber: '',
+        hasPhoneWarning: true,
+      };
+    }
+    const norm = normalizePhoneInput(trimmed, row.countryCode || defaultCountryCode || '+51');
+    const finalCode = normalizeCountryCode(norm.countryCode);
+    const finalPhone = norm.phoneNumber;
+    const fullE164 = getFullE164Digits(finalPhone, finalCode);
+    const nameKey = `${row.firstName} ${row.lastName}`.trim().toLowerCase();
+    const isDuplicate =
+      Boolean(fullE164 && existingPhones.has(fullE164)) || existingNames.has(nameKey);
+    return {
+      ...row,
+      countryCode: finalCode,
+      phoneNumber: finalPhone,
+      phoneDisplay: finalPhone ? `${finalCode} ${finalPhone}`.trim() : '',
+      isDuplicate,
+      hasPhoneWarning: !finalPhone || !isValidPhoneNumber(finalPhone, finalCode),
+    };
+  };
+
+  const handleConfirmImport = async () => {
+    if (!previewRows) return;
+    const normalizedRows = previewRows.map((r) => syncPreviewRowPhone(r, r.phoneDisplay));
+    const selected = normalizedRows.filter((r) => r.include && r.firstName.trim() !== '');
+    if (selected.length === 0) {
+      onAlert('Selecciona al menos un registro válido para importar.');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const count = await bulkCreateDirectoryParticipants(
+        selected.map((r) => ({
+          firstName: r.firstName.trim(),
+          lastName: r.lastName.trim(),
+          countryCode: r.countryCode,
+          phoneNumber: r.phoneNumber,
+          notes: r.notes,
+          active: true,
+        }))
+      );
+      setPreviewRows(null);
+      onNotifySaved(`Se importaron ${count} participantes al directorio.`);
+    } catch (err) {
+      onAlert(err instanceof Error ? err.message : 'Error durante la importación masiva.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="w-full mx-auto relative z-10">
+      <div className="bg-christmas-cream/95 backdrop-blur rounded-3xl p-4 md:p-6 shadow-2xl border-4 border-christmas-gold">
+        {/* Compact Header */}
+        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 mb-4">
+          <div>
+            <h2 className="text-xl md:text-2xl font-bold text-christmas-green">
+              Directorio de participantes
+            </h2>
+            <p className="text-xs text-gray-600 mt-0.5">
+              Base permanente independiente de los intercambios anuales. Los números peruanos agregan +51 automáticamente.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            <Button variant="primary" onClick={openNewModal} className="text-xs px-3 py-2">
+              <Plus className="w-4 h-4" />
+              <span>Nuevo participante</span>
+            </Button>
+            <Button variant="secondary" onClick={() => setIsPasteOpen(true)} className="text-xs px-3 py-2">
+              📋 Pegar lista
+            </Button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              className="hidden"
+              onChange={handleFileUpload}
+            />
+            <Button
+              variant="success"
+              onClick={() => fileInputRef.current?.click()}
+              className="text-xs px-3 py-2"
+            >
+              <Upload className="w-4 h-4" />
+              <span>Importar Excel/CSV</span>
+            </Button>
+            <button
+              type="button"
+              onClick={() => exportDirectoryToSpreadsheet(participants, 'xlsx')}
+              disabled={participants.length === 0}
+              className="px-2.5 py-2 rounded-xl text-xs font-bold bg-white text-christmas-green border border-gray-300 hover:bg-gray-50 flex items-center gap-1 disabled:opacity-50"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Excel</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => exportDirectoryToSpreadsheet(participants, 'csv')}
+              disabled={participants.length === 0}
+              className="px-2.5 py-2 rounded-xl text-xs font-bold bg-white text-christmas-green border border-gray-300 hover:bg-gray-50 flex items-center gap-1 disabled:opacity-50"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>CSV</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Duplicate warning banner */}
+        {duplicateParticipantIds.size > 0 && (
+          <div className="mb-3 p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-900 flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0" />
+            <span>
+              Se detectaron posibles registros duplicados (mismo nombre completo o número de celular). Revisa las tarjetas marcadas.
+            </span>
+          </div>
+        )}
+
+        {/* Filters + View Mode Switcher */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 mb-4 bg-white p-3 rounded-2xl border border-gray-200 items-center">
+          <div className="relative lg:col-span-5">
+            <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Buscar por nombre, apellido o celular..."
+              className="w-full pl-9 pr-3 py-1.5 border border-gray-300 rounded-xl text-xs md:text-sm focus:border-christmas-green focus:outline-none"
+            />
+          </div>
+
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
+            className="lg:col-span-2 px-2.5 py-1.5 border border-gray-300 rounded-xl text-xs md:text-sm bg-white focus:border-christmas-green focus:outline-none"
+          >
+            <option value="all">Todos ({participants.length})</option>
+            <option value="active">Activos ({participants.filter((p) => p.active).length})</option>
+            <option value="inactive">Inactivos ({participants.filter((p) => !p.active).length})</option>
+          </select>
+
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as 'firstName' | 'lastName')}
+            className="lg:col-span-3 px-2.5 py-1.5 border border-gray-300 rounded-xl text-xs md:text-sm bg-white focus:border-christmas-green focus:outline-none"
+          >
+            <option value="firstName">Ordenar A–Z por Nombre</option>
+            <option value="lastName">Ordenar A–Z por Apellido</option>
+          </select>
+
+          {/* Compact vs Normal View Toggle */}
+          <div className="lg:col-span-2 flex bg-gray-100 p-0.5 rounded-xl border border-gray-200">
+            <button
+              type="button"
+              onClick={() => setViewMode('compact')}
+              title="Vista compacta"
+              className={`flex-1 px-2 py-1 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-colors ${
+                viewMode === 'compact'
+                  ? 'bg-christmas-green text-white shadow-sm'
+                  : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span>Compacta</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('normal')}
+              title="Vista normal"
+              className={`flex-1 px-2 py-1 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-colors ${
+                viewMode === 'normal'
+                  ? 'bg-christmas-green text-white shadow-sm'
+                  : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              <Rows3 className="w-3.5 h-3.5" />
+              <span>Normal</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Participant Responsive Card Grid */}
+        {filteredParticipants.length === 0 ? (
+          <div className="bg-white rounded-2xl p-8 text-center border border-gray-200 text-gray-500 text-sm">
+            No se encontraron participantes con los filtros actuales.
+          </div>
+        ) : (
+          <>
+            <div
+              className={
+                viewMode === 'compact'
+                  ? 'grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-2.5'
+                  : 'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-4 2xl:grid-cols-5 gap-3'
+              }
+            >
+              {paginatedParticipants.map((p) => (
+                <ParticipantDirectoryCard
+                  key={p.id}
+                  firstName={p.firstName}
+                  lastName={p.lastName}
+                  phoneNumber={p.phoneNumber}
+                  countryCode={p.countryCode}
+                  active={p.active}
+                  notes={p.notes}
+                  registrationLabel={formatTimestampLima(p.createdAt)}
+                  isDuplicate={duplicateParticipantIds.has(p.id)}
+                  viewMode={viewMode}
+                  disabled={busy}
+                  onWhatsAppClick={() => handleOpenWhatsAppCard(p)}
+                  menuItems={[
+                    {
+                      label: 'Editar participante',
+                      onClick: () => openEditModal(p),
+                    },
+                    {
+                      label: p.active ? 'Desactivar' : 'Activar',
+                      onClick: () => handleToggleActive(p),
+                    },
+                    {
+                      label: 'Eliminar',
+                      onClick: () => handleDelete(p),
+                      danger: true,
+                    },
+                  ]}
+                />
+              ))}
+            </div>
+
+            {/* Compact Pagination Bar */}
+            {totalPages > 1 && (
+              <div className="mt-4 pt-3 border-t border-gray-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-gray-600 font-bold">
+                  Mostrando {(safePage - 1) * pageSize + 1}–
+                  {Math.min(safePage * pageSize, filteredParticipants.length)} de{' '}
+                  {filteredParticipants.length} participantes
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-gray-300 font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-40 flex items-center gap-0.5"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span>Anterior</span>
+                  </button>
+                  <span className="px-2.5 py-1 font-bold text-christmas-green">
+                    {safePage} / {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-gray-300 font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-40 flex items-center gap-0.5"
+                  >
+                    <span>Siguiente</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Add/Edit Modal */}
+      {isFormOpen && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
+          <form
+            onSubmit={handleSaveForm}
+            className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-2xl border-4 border-christmas-gold space-y-4"
+          >
+            <h3 className="text-xl font-bold text-christmas-green">
+              {editingId ? 'Editar participante' : 'Nuevo participante'}
+            </h3>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-bold text-gray-600 uppercase block mb-1">
+                  Nombres *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={firstName}
+                  onChange={(e) => setFirstName(e.target.value)}
+                  placeholder="Ej. María"
+                  className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:border-christmas-green focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-bold text-gray-600 uppercase block mb-1">
+                  Apellidos
+                </label>
+                <input
+                  type="text"
+                  value={lastName}
+                  onChange={(e) => setLastName(e.target.value)}
+                  placeholder="Ej. Fernández"
+                  className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:border-christmas-green focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="text-xs font-bold text-gray-600 uppercase block mb-1">
+                  Código país
+                </label>
+                <input
+                  type="text"
+                  value={countryCode}
+                  onChange={(e) => setCountryCode(e.target.value)}
+                  placeholder="+51"
+                  className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:border-christmas-green focus:outline-none"
+                />
+              </div>
+              <div className="col-span-2">
+                <label className="text-xs font-bold text-gray-600 uppercase block mb-1">
+                  Celular (9 dígitos para Perú)
+                </label>
+                <input
+                  type="tel"
+                  value={phoneNumber}
+                  onChange={(e) => setPhoneNumber(e.target.value)}
+                  placeholder="Ej. 987654321"
+                  className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:border-christmas-green focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="text-xs font-bold text-gray-600 uppercase block mb-1">
+                Observaciones opcionales
+              </label>
+              <textarea
+                rows={2}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Notas opcionales..."
+                className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:border-christmas-green focus:outline-none resize-none"
+              />
+            </div>
+
+            <label className="flex items-center gap-2 text-sm font-semibold text-gray-700">
+              <input
+                type="checkbox"
+                checked={active}
+                onChange={(e) => setActive(e.target.checked)}
+                className="w-4 h-4 accent-christmas-green"
+              />
+              <span>Participante activo</span>
+            </label>
+
+            <div className="flex gap-3 justify-end pt-2">
+              <Button type="button" variant="danger" onClick={() => setIsFormOpen(false)}>
+                Cancelar
+              </Button>
+              <Button type="submit" variant="success" disabled={busy}>
+                {busy ? 'Guardando...' : 'Guardar'}
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Paste Modal */}
+      {isPasteOpen && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-2xl border-4 border-christmas-gold">
+            <h3 className="text-xl font-bold text-christmas-green mb-2">
+              Pegar lista masiva
+            </h3>
+            <p className="text-xs text-gray-600 mb-3">
+              Un participante por línea (separado por espacios, comas o tabulaciones). Si el celular incluye <strong>+51</strong>, se colocará completo en el campo celular; si tiene otro prefijo o no es +51, te consultaremos únicamente en esos casos.
+            </p>
+            <textarea
+              className="w-full h-44 border-2 border-gray-200 rounded-xl p-3 text-sm focus:border-christmas-green focus:outline-none mb-4 resize-none"
+              placeholder={'Carlos Mendoza +51 987654321\nMaría, Fernández, 912345678\nAna García +34 612345678'}
+              value={pasteText}
+              onChange={(e) => setPasteText(e.target.value)}
+            />
+            <div className="flex gap-3 justify-end">
+              <Button
+                variant="danger"
+                onClick={() => {
+                  setIsPasteOpen(false);
+                  setPasteText('');
+                }}
+              >
+                Cancelar
+              </Button>
+              <Button variant="success" onClick={handlePastePrepare}>
+                Ver vista previa
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Prefix Consultation Modal (only when non-+51 prefixes exist) */}
+      {prefixCandidates && prefixCandidates.length > 0 && (
+        <PrefixConsultationModal
+          items={prefixCandidates}
+          onCancel={() => {
+            setPrefixCandidates(null);
+            setPendingParsedEntries(null);
+          }}
+          onConfirm={handleConfirmPrefixes}
+        />
+      )}
+
+      {/* Import Preview Modal */}
+      {previewRows && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl p-6 w-full max-w-4xl shadow-2xl border-4 border-christmas-gold max-h-[88vh] flex flex-col">
+            <h3 className="text-xl font-bold text-christmas-green mb-1">
+              Vista previa de importación ({previewRows.filter((r) => r.include).length} seleccionados)
+            </h3>
+            <p className="text-xs text-gray-600 mb-4">
+              Verifica los campos separados (Nombres, Apellidos y Celular) antes de guardar en Firebase. Puedes editar cualquier celda si es necesario.
+            </p>
+
+            <div className="overflow-y-auto flex-1 space-y-2 pr-1 mb-4">
+              {previewRows.map((row, idx) => (
+                <div
+                  key={idx}
+                  className={`p-3 rounded-xl border text-sm ${
+                    row.isDuplicate ? 'bg-amber-50 border-amber-200' : 'bg-gray-50 border-gray-200'
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={row.include}
+                      onChange={(e) =>
+                        setPreviewRows((prev) =>
+                          prev
+                            ? prev.map((r, i) => (i === idx ? { ...r, include: e.target.checked } : r))
+                            : null
+                        )
+                      }
+                      className="w-4 h-4 accent-christmas-green mt-6 flex-shrink-0"
+                    />
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 flex-1 min-w-0">
+                      <div className="sm:col-span-4">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase block mb-0.5">
+                          Nombres
+                        </label>
+                        <input
+                          type="text"
+                          value={row.firstName}
+                          onChange={(e) =>
+                            setPreviewRows((prev) =>
+                              prev
+                                ? prev.map((r, i) =>
+                                    i === idx ? { ...r, firstName: e.target.value } : r
+                                  )
+                                : null
+                            )
+                          }
+                          className="w-full border border-gray-300 bg-white rounded-lg px-2.5 py-1.5 text-xs md:text-sm font-bold text-gray-800 focus:border-christmas-green focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-4">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase block mb-0.5">
+                          Apellidos
+                        </label>
+                        <input
+                          type="text"
+                          value={row.lastName}
+                          onChange={(e) =>
+                            setPreviewRows((prev) =>
+                              prev
+                                ? prev.map((r, i) =>
+                                    i === idx ? { ...r, lastName: e.target.value } : r
+                                  )
+                                : null
+                            )
+                          }
+                          placeholder="(opcional)"
+                          className="w-full border border-gray-300 bg-white rounded-lg px-2.5 py-1.5 text-xs md:text-sm text-gray-800 focus:border-christmas-green focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-4">
+                        <label className="text-[10px] font-bold text-gray-500 uppercase block mb-0.5">
+                          Celular
+                        </label>
+                        <input
+                          type="tel"
+                          value={row.phoneDisplay}
+                          onChange={(e) =>
+                            setPreviewRows((prev) =>
+                              prev
+                                ? prev.map((r, i) =>
+                                    i === idx ? { ...r, phoneDisplay: e.target.value } : r
+                                  )
+                                : null
+                            )
+                          }
+                          onBlur={(e) =>
+                            setPreviewRows((prev) =>
+                              prev
+                                ? prev.map((r, i) =>
+                                    i === idx ? syncPreviewRowPhone(r, e.target.value) : r
+                                  )
+                                : null
+                            )
+                          }
+                          placeholder="+51 987654321"
+                          className={`w-full border bg-white rounded-lg px-2.5 py-1.5 text-xs md:text-sm focus:outline-none ${
+                            row.hasPhoneWarning
+                              ? 'border-red-300 text-christmas-red focus:border-christmas-red'
+                              : 'border-gray-300 text-gray-800 focus:border-christmas-green'
+                          }`}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-1 items-end justify-center pt-4 flex-shrink-0">
+                      {row.isDuplicate && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-200 text-amber-900">
+                          Duplicado
+                        </span>
+                      )}
+                      {row.hasPhoneWarning && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-christmas-red">
+                          Celular inválido
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex gap-3 justify-end">
+              <Button variant="danger" onClick={() => setPreviewRows(null)}>
+                Cancelar
+              </Button>
+              <Button variant="success" disabled={busy} onClick={handleConfirmImport}>
+                {busy ? 'Importando...' : 'Confirmar importación'}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

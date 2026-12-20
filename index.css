@@ -1,0 +1,48 @@
+@import "tailwindcss";
+
+@theme {
+  --color-christmas-red: #D42426;
+  --color-christmas-darkRed: #8B0000;
+  --color-christmas-green: #165B33;
+  --color-christmas-gold: #F8B229;
+  --color-christmas-cream: #F1F1F1;
+  --color-christmas-snow: #FFFFFF;
+  --font-sans: 'Play', sans-serif;
+  --font-serif: 'Play', sans-serif;
+  --font-mono: 'Play', sans-serif;
+}
+
+*, ::before, ::after, html, body, input, select, textarea, button, code, pre {
+  font-family: 'Play', sans-serif;
+}
+
+@keyframes snowfall {
+  0% { transform: translateY(-10px) translateX(0); opacity: 0; }
+  20% { opacity: 1; }
+  100% { transform: translateY(100vh) translateX(20px); opacity: 0.3; }
+}
+
+.snowflake {
+  position: fixed;
+  color: #fff;
+  font-size: 1em;
+  font-family: 'Play', sans-serif;
+  text-shadow: 0 0 1px #000;
+  z-index: 0;
+  pointer-events: none;
+  animation: snowfall 10s linear infinite;
+}
+.snowflake:nth-child(1) { left: 10%; animation-delay: 0s; }
+.snowflake:nth-child(2) { left: 20%; animation-delay: 2s; }
+.snowflake:nth-child(3) { left: 30%; animation-delay: 4s; }
+.snowflake:nth-child(4) { left: 40%; animation-delay: 6s; }
+.snowflake:nth-child(5) { left: 50%; animation-delay: 8s; }
+.snowflake:nth-child(6) { left: 60%; animation-delay: 1s; }
+.snowflake:nth-child(7) { left: 70%; animation-delay: 3s; }
+.snowflake:nth-child(8) { left: 80%; animation-delay: 5s; }
+.snowflake:nth-child(9) { left: 90%; animation-delay: 7s; }
+
+.perspective-1000 { perspective: 1000px; }
+.transform-style-3d { transform-style: preserve-3d; }
+.backface-hidden { backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.rotate-y-180 { transform: rotateY(180deg); }

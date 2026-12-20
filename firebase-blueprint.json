@@ -1,0 +1,146 @@
+{
+  "entities": {
+    "Participant": {
+      "title": "Participant",
+      "description": "Participante permanente del directorio de intercambios.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firstName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "lastName": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "phoneNumber": { "type": "string", "minLength": 0, "maxLength": 30 },
+        "countryCode": { "type": "string", "minLength": 1, "maxLength": 8 },
+        "active": { "type": "boolean" },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "firstName", "lastName", "phoneNumber", "countryCode", "active", "notes", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "Exchange": {
+      "title": "Exchange",
+      "description": "Configuración y estado general de un intercambio de regalos.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "year": { "type": "integer" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "exchangeDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "minimumBudget": { "type": "number" },
+        "currency": { "type": "string", "enum": ["S/", "US$"] },
+        "status": { "type": "string", "enum": ["borrador", "generado", "confirmado", "comunicado", "finalizado"] },
+        "restrictions": { "type": "object" },
+        "messageTemplate": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "participantCount": { "type": "integer" },
+        "manualCount": { "type": "integer" },
+        "autoCount": { "type": "integer" },
+        "confirmedCount": { "type": "integer" },
+        "assignmentsLocked": { "type": "boolean" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdBy": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "confirmedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "year", "title", "exchangeDate", "minimumBudget", "currency", "status", "restrictions", "messageTemplate", "participantCount", "manualCount", "autoCount", "confirmedCount", "assignmentsLocked", "ownerUid", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ExchangeParticipant": {
+      "title": "ExchangeParticipant",
+      "description": "Copia histórica de un participante seleccionado en un intercambio.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firstName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "lastName": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "phoneNumber": { "type": "string", "minLength": 0, "maxLength": 30 },
+        "countryCode": { "type": "string", "minLength": 1, "maxLength": 8 },
+        "forcedReceiverId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "snapshotAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "firstName", "lastName", "phoneNumber", "countryCode", "forcedReceiverId", "ownerUid", "snapshotAt"]
+    },
+    "ExchangeAssignment": {
+      "title": "ExchangeAssignment",
+      "description": "Asignación individual y seguimiento de comunicación de WhatsApp.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "giverId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "giverName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "giverPhone": { "type": "string", "minLength": 0, "maxLength": 35 },
+        "receiverId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "receiverName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "assignmentType": { "type": "string", "enum": ["manual", "automatico"] },
+        "isLocked": { "type": "boolean" },
+        "whatsappMessage": { "type": "string", "minLength": 0, "maxLength": 2500 },
+        "isCustomMessage": { "type": "boolean" },
+        "communicationStatus": { "type": "string", "enum": ["pendiente", "abierto", "confirmado"] },
+        "whatsappOpenedAt": { "type": "string", "format": "date-time" },
+        "sentConfirmedAt": { "type": "string", "format": "date-time" },
+        "needsUpdateWarning": { "type": "boolean" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "giverId", "giverName", "giverPhone", "receiverId", "receiverName", "assignmentType", "isLocked", "whatsappMessage", "isCustomMessage", "communicationStatus", "needsUpdateWarning", "ownerUid", "updatedAt"]
+    },
+    "Settings": {
+      "title": "Settings",
+      "description": "Configuración general y plantilla de mensajes del administrador.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "defaultCountryCode": { "type": "string", "minLength": 1, "maxLength": 8 },
+        "defaultCurrency": { "type": "string", "enum": ["S/", "US$"] },
+        "defaultMessageTemplate": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "privacyModeDefault": { "type": "boolean" },
+        "timezone": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "defaultCountryCode", "defaultCurrency", "defaultMessageTemplate", "privacyModeDefault", "timezone", "ownerUid", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil de usuario y permisos administrativos.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "role": { "type": "string", "enum": ["admin", "blocked"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "active", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/participants/{participantId}": {
+      "schema": { "$ref": "#/entities/Participant" },
+      "description": "Directorio permanente de participantes."
+    },
+    "/exchanges/{exchangeId}": {
+      "schema": { "$ref": "#/entities/Exchange" },
+      "description": "Intercambios anuales y borradores guardados."
+    },
+    "/exchanges/{exchangeId}/participants/{participantId}": {
+      "schema": { "$ref": "#/entities/ExchangeParticipant" },
+      "description": "Instantánea histórica de participantes de cada intercambio."
+    },
+    "/exchanges/{exchangeId}/assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/ExchangeAssignment" },
+      "description": "Parejas definitivas y seguimiento de WhatsApp de cada intercambio."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/Settings" },
+      "description": "Preferencias generales y plantilla de WhatsApp."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Usuarios autorizados para administrar la aplicación."
+    }
+  }
+}

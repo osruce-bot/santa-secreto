@@ -41,7 +41,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onSignOut,
 }) => {
   return (
-    <nav className="w-full mx-auto mb-4 relative z-20">
+    <nav className="w-full mx-auto mb-4 relative z-10">
       <div className="bg-christmas-cream/95 backdrop-blur rounded-2xl p-2.5 sm:p-3 shadow-xl border-2 border-christmas-gold flex flex-col gap-2">
         {/* Top bar: section tabs + utility controls */}
         <div className="flex flex-wrap items-center justify-between gap-2">

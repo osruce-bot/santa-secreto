@@ -206,7 +206,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   return (
-    <div className="w-full mx-auto relative z-10 space-y-6">
+    <div className="w-full mx-auto space-y-6">
       {/* General Settings & Official WhatsApp Template */}
       <div className="bg-christmas-cream/95 backdrop-blur rounded-3xl p-6 md:p-8 shadow-2xl border-4 border-christmas-gold space-y-6">
         <div className="flex flex-wrap justify-between items-center gap-3">

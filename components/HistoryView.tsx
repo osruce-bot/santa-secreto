@@ -239,7 +239,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   };
 
   return (
-    <div className="w-full mx-auto relative z-10">
+    <div className="w-full mx-auto">
       <div className="bg-christmas-cream/95 backdrop-blur rounded-3xl p-6 md:p-8 shadow-2xl border-4 border-christmas-gold">
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
           <div>

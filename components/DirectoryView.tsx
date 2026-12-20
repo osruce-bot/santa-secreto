@@ -601,7 +601,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
   };
 
   return (
-    <div className="w-full mx-auto relative z-10">
+    <div className="w-full mx-auto">
       <div className="bg-christmas-cream/95 backdrop-blur rounded-3xl p-4 md:p-6 shadow-2xl border-4 border-christmas-gold">
         {/* Compact Header */}
         <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 mb-4">

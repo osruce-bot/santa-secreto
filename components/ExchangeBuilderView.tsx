@@ -1873,7 +1873,7 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
   // Render PROCESSING stage (original spinner preserved)
   if (stage === AppStage.PROCESSING) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[50vh] z-10 relative">
+      <div className="flex flex-col items-center justify-center min-h-[50vh]">
         <div className="w-24 h-24 border-8 border-christmas-gold border-t-christmas-red rounded-full animate-spin mb-8"></div>
         <h2 className="text-3xl font-serif text-white font-bold mb-4 text-center">
           Consultando a los Elfos...
@@ -1900,7 +1900,7 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
     const hasPrev = currentRevealIndex > 0;
 
     return (
-      <div className="w-full mx-auto z-10 relative space-y-6">
+      <div className="w-full mx-auto space-y-6">
         {/* Top Action Bar */}
         <div className="bg-christmas-cream/95 rounded-3xl p-5 shadow-2xl border-4 border-christmas-gold flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2468,7 +2468,7 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
 
   // Render SETUP stage (General Config + Directory Selection + Restrictions + Manual Pairing + Original Buttons)
   return (
-    <div className="w-full mx-auto z-10 relative space-y-5">
+    <div className="w-full mx-auto space-y-5">
       {/* Section 4: General Configuration */}
       <div className="bg-christmas-cream/95 backdrop-blur rounded-3xl p-5 md:p-6 shadow-2xl border-4 border-christmas-gold">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-5">

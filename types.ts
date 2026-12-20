@@ -57,6 +57,7 @@ export interface DirectoryParticipant {
   active: boolean;
   notes: string;
   groupId?: string;
+  groupIds?: string[];
   ownerUid: string;
   createdAt?: unknown;
   updatedAt?: unknown;

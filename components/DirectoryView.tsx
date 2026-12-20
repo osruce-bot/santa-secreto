@@ -39,6 +39,7 @@ import {
   createParticipantGroup,
   deleteDirectoryParticipant,
   deleteParticipantGroup,
+  getParticipantGroupIds,
   updateDirectoryParticipant,
   updateParticipantGroup,
 } from '../services/firestoreService';
@@ -98,7 +99,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
   const [phoneNumber, setPhoneNumber] = useState('');
   const [active, setActive] = useState(true);
   const [notes, setNotes] = useState('');
-  const [participantGroupId, setParticipantGroupId] = useState('');
+  const [participantGroupIds, setParticipantGroupIds] = useState<string[]>([]);
 
   // Paste & Import preview
   const [isPasteOpen, setIsPasteOpen] = useState(false);
@@ -160,11 +161,12 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
     const term = searchTerm.trim().toLowerCase();
     return participants
       .filter((p) => {
-        if (groupFilter === 'unassigned' && (p.groupId || '').trim() !== '') return false;
+        const pGroups = getParticipantGroupIds(p);
+        if (groupFilter === 'unassigned' && pGroups.length > 0) return false;
         if (
           groupFilter !== 'all' &&
           groupFilter !== 'unassigned' &&
-          (p.groupId || '') !== groupFilter
+          !pGroups.includes(groupFilter)
         ) {
           return false;
         }
@@ -227,8 +229,8 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
     setPhoneNumber('');
     setActive(true);
     setNotes('');
-    setParticipantGroupId(
-      groupFilter !== 'all' && groupFilter !== 'unassigned' ? groupFilter : ''
+    setParticipantGroupIds(
+      groupFilter !== 'all' && groupFilter !== 'unassigned' ? [groupFilter] : []
     );
     setIsFormOpen(true);
   };
@@ -241,7 +243,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
     setPhoneNumber(p.phoneNumber);
     setActive(p.active);
     setNotes(p.notes || '');
-    setParticipantGroupId(p.groupId || '');
+    setParticipantGroupIds(getParticipantGroupIds(p));
     setIsFormOpen(true);
   };
 
@@ -292,16 +294,16 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
   };
 
   const handleDeleteGroup = (group: ParticipantGroup) => {
-    const memberIds = participants
-      .filter((p) => (p.groupId || '') === group.id)
-      .map((p) => p.id);
+    const members = participants.filter((p) =>
+      getParticipantGroupIds(p).includes(group.id)
+    );
     onConfirm(
       '¿Eliminar grupo?',
-      `Se eliminará el grupo "${group.name}". Los ${memberIds.length} participantes que están dentro NO se borrarán; pasarán a "Sin grupo".`,
+      `Se eliminará el grupo "${group.name}". Los ${members.length} participantes que están dentro NO se borrarán; solo dejarán de pertenecer a este grupo.`,
       async () => {
         setBusy(true);
         try {
-          await deleteParticipantGroup(group.id, memberIds);
+          await deleteParticipantGroup(group.id, members);
           if (groupFilter === group.id) setGroupFilter('all');
           onNotifySaved(`Grupo "${group.name}" eliminado.`);
         } catch (err) {
@@ -313,14 +315,23 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
     );
   };
 
-  const handleMoveParticipantGroup = async (p: DirectoryParticipant, nextGroupId: string) => {
+  const handleUpdateParticipantGroups = async (
+    p: DirectoryParticipant,
+    nextGroupIds: string[]
+  ) => {
     try {
-      await updateDirectoryParticipant(p.id, { groupId: nextGroupId });
-      const targetName =
-        groups.find((g) => g.id === nextGroupId)?.name || 'Sin grupo';
-      onNotifySaved(`${p.firstName} movido a "${targetName}".`);
+      await updateDirectoryParticipant(p.id, { groupIds: nextGroupIds });
+      if (nextGroupIds.length === 0) {
+        onNotifySaved(`${p.firstName} quedó sin grupo.`);
+      } else {
+        const names = nextGroupIds
+          .map((id) => groups.find((g) => g.id === id)?.name)
+          .filter(Boolean)
+          .join(', ');
+        onNotifySaved(`${p.firstName} en: ${names}`);
+      }
     } catch (err) {
-      onAlert(err instanceof Error ? err.message : 'Error al mover participante.');
+      onAlert(err instanceof Error ? err.message : 'Error al actualizar grupos del participante.');
     }
   };
 
@@ -372,7 +383,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
             phoneNumber: finalPhone,
             active,
             notes: notes.trim(),
-            groupId: participantGroupId,
+            groupIds: participantGroupIds,
           });
           onNotifySaved('Participante actualizado en Firebase.');
         } else {
@@ -383,7 +394,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
             phoneNumber: finalPhone,
             active,
             notes: notes.trim(),
-            groupId: participantGroupId,
+            groupIds: participantGroupIds,
           });
           onNotifySaved('Participante guardado en Firebase.');
         }
@@ -687,7 +698,9 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
               </button>
 
               {groups.map((g) => {
-                const count = participants.filter((p) => (p.groupId || '') === g.id).length;
+                const count = participants.filter((p) =>
+                  getParticipantGroupIds(p).includes(g.id)
+                ).length;
                 const isSelected = groupFilter === g.id;
                 const isDropTarget = dragOverGroupId === g.id;
                 return (
@@ -708,8 +721,11 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
                       const pid = e.dataTransfer.getData('text/plain') || draggedParticipantId;
                       setDraggedParticipantId(null);
                       const targetP = participants.find((p) => p.id === pid);
-                      if (targetP && (targetP.groupId || '') !== g.id) {
-                        void handleMoveParticipantGroup(targetP, g.id);
+                      if (targetP) {
+                        const current = getParticipantGroupIds(targetP);
+                        if (!current.includes(g.id)) {
+                          void handleUpdateParticipantGroups(targetP, [...current, g.id]);
+                        }
                       }
                     }}
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
@@ -741,8 +757,8 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
                   const pid = e.dataTransfer.getData('text/plain') || draggedParticipantId;
                   setDraggedParticipantId(null);
                   const targetP = participants.find((p) => p.id === pid);
-                  if (targetP && (targetP.groupId || '') !== '') {
-                    void handleMoveParticipantGroup(targetP, '');
+                  if (targetP && getParticipantGroupIds(targetP).length > 0) {
+                    void handleUpdateParticipantGroups(targetP, []);
                   }
                 }}
                 className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
@@ -753,7 +769,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
                       : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
                 }`}
               >
-                Sin grupo ({participants.filter((p) => !(p.groupId || '').trim()).length})
+                Sin grupo ({participants.filter((p) => getParticipantGroupIds(p).length === 0).length})
               </button>
             </div>
 
@@ -948,9 +964,9 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
                   countryCode={p.countryCode}
                   active={p.active}
                   notes={p.notes}
-                  groupId={p.groupId || ''}
+                  groupIds={getParticipantGroupIds(p)}
                   groups={groups}
-                  onChangeGroup={(gid) => void handleMoveParticipantGroup(p, gid)}
+                  onChangeGroups={(gids) => void handleUpdateParticipantGroups(p, gids)}
                   registrationLabel={formatTimestampLima(p.createdAt)}
                   isDuplicate={duplicateParticipantIds.has(p.id)}
                   viewMode={viewMode}
@@ -1088,23 +1104,37 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
               </div>
             </div>
 
-            <div>
-              <label className="text-xs font-bold text-gray-600 uppercase block mb-1">
-                Grupo
-              </label>
-              <select
-                value={participantGroupId}
-                onChange={(e) => setParticipantGroupId(e.target.value)}
-                className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm bg-white focus:border-christmas-green focus:outline-none"
-              >
-                <option value="">Sin grupo</option>
-                {groups.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {groups.length > 0 && (
+              <div>
+                <label className="text-xs font-bold text-gray-600 uppercase block mb-1.5">
+                  Grupos (puedes elegir uno o varios)
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {groups.map((g) => {
+                    const checked = participantGroupIds.includes(g.id);
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() =>
+                          setParticipantGroupIds((prev) =>
+                            checked ? prev.filter((id) => id !== g.id) : [...prev, g.id]
+                          )
+                        }
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                          checked
+                            ? 'bg-christmas-green text-white border-christmas-green shadow-sm'
+                            : 'bg-gray-50 text-gray-700 border-gray-300 hover:bg-gray-100'
+                        }`}
+                      >
+                        {checked ? '✓ ' : ''}
+                        {g.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="text-xs font-bold text-gray-600 uppercase block mb-1">

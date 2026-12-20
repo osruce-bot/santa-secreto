@@ -294,20 +294,30 @@ export async function updateParticipantGroup(id: string, name: string): Promise<
   }
 }
 
+export function getParticipantGroupIds(p: Pick<DirectoryParticipant, 'groupId' | 'groupIds'>): string[] {
+  if (Array.isArray(p.groupIds)) {
+    return Array.from(new Set(p.groupIds.map((id) => id.trim()).filter(Boolean)));
+  }
+  const single = (p.groupId || '').trim();
+  return single ? [single] : [];
+}
+
 export async function deleteParticipantGroup(
   id: string,
-  memberParticipantIds: string[]
+  members: Array<Pick<DirectoryParticipant, 'id' | 'groupId' | 'groupIds'>>
 ): Promise<void> {
   requireUser();
   const path = `participantGroups/${id}`;
   try {
     const chunkSize = 350;
-    for (let i = 0; i < memberParticipantIds.length; i += chunkSize) {
-      const chunk = memberParticipantIds.slice(i, i + chunkSize);
+    for (let i = 0; i < members.length; i += chunkSize) {
+      const chunk = members.slice(i, i + chunkSize);
       const batch = writeBatch(db);
-      for (const pid of chunk) {
-        batch.update(doc(db, 'participants', pid), {
-          groupId: '',
+      for (const m of chunk) {
+        const nextGroupIds = getParticipantGroupIds(m).filter((gid) => gid !== id);
+        batch.update(doc(db, 'participants', m.id), {
+          groupId: nextGroupIds[0] || '',
+          groupIds: nextGroupIds,
           updatedAt: serverTimestamp(),
         });
       }
@@ -357,10 +367,16 @@ export async function createDirectoryParticipant(input: {
   active?: boolean;
   notes?: string;
   groupId?: string;
+  groupIds?: string[];
 }): Promise<DirectoryParticipant> {
   const user = requireUser();
   const id = clampStr(input.id || generateSafeId('part'), 128);
   const path = `participants/${id}`;
+  const cleanGroupIds = Array.isArray(input.groupIds)
+    ? Array.from(new Set(input.groupIds.map((g) => clampStr(g, 128)).filter(Boolean))).slice(0, 50)
+    : input.groupId
+      ? [clampStr(input.groupId, 128)].filter(Boolean)
+      : [];
   const payload = {
     id,
     firstName: clampStr(input.firstName, 100) || 'Participante',
@@ -369,7 +385,8 @@ export async function createDirectoryParticipant(input: {
     countryCode: clampStr(input.countryCode || '+51', 8) || '+51',
     active: input.active ?? true,
     notes: clampStr(input.notes, 500),
-    groupId: clampStr(input.groupId, 128),
+    groupId: cleanGroupIds[0] || '',
+    groupIds: cleanGroupIds,
     ownerUid: user.uid,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -388,7 +405,7 @@ export async function updateDirectoryParticipant(
   updates: Partial<
     Pick<
       DirectoryParticipant,
-      'firstName' | 'lastName' | 'phoneNumber' | 'countryCode' | 'active' | 'notes' | 'groupId'
+      'firstName' | 'lastName' | 'phoneNumber' | 'countryCode' | 'active' | 'notes' | 'groupId' | 'groupIds'
     >
   >
 ): Promise<void> {
@@ -403,7 +420,17 @@ export async function updateDirectoryParticipant(
   if (updates.countryCode !== undefined) cleanUpdates.countryCode = clampStr(updates.countryCode, 8) || '+51';
   if (updates.active !== undefined) cleanUpdates.active = Boolean(updates.active);
   if (updates.notes !== undefined) cleanUpdates.notes = clampStr(updates.notes, 500);
-  if (updates.groupId !== undefined) cleanUpdates.groupId = clampStr(updates.groupId, 128);
+  if (updates.groupIds !== undefined) {
+    const cleanGroupIds = Array.from(
+      new Set(updates.groupIds.map((g) => clampStr(g, 128)).filter(Boolean))
+    ).slice(0, 50);
+    cleanUpdates.groupIds = cleanGroupIds;
+    cleanUpdates.groupId = cleanGroupIds[0] || '';
+  } else if (updates.groupId !== undefined) {
+    const single = clampStr(updates.groupId, 128);
+    cleanUpdates.groupId = single;
+    cleanUpdates.groupIds = single ? [single] : [];
+  }
 
   try {
     await updateDoc(doc(db, 'participants', id), cleanUpdates);

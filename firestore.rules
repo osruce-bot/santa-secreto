@@ -68,7 +68,7 @@ service cloud.firestore {
     // 3. Entity Validation Blueprints
     function isValidParticipant(data) {
       return data.keys().hasAll(['id', 'firstName', 'lastName', 'phoneNumber', 'countryCode', 'active', 'notes', 'ownerUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'firstName', 'lastName', 'phoneNumber', 'countryCode', 'active', 'notes', 'groupId', 'ownerUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'firstName', 'lastName', 'phoneNumber', 'countryCode', 'active', 'notes', 'groupId', 'groupIds', 'ownerUid', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 100
         && data.lastName is string && data.lastName.size() <= 100
@@ -77,6 +77,7 @@ service cloud.firestore {
         && data.active is bool
         && data.notes is string && data.notes.size() <= 500
         && (!('groupId' in data) || (data.groupId is string && data.groupId.size() <= 128))
+        && (!('groupIds' in data) || (data.groupIds is list && data.groupIds.size() <= 50 && (data.groupIds.size() == 0 || (data.groupIds[0] is string && data.groupIds[0].size() <= 128))))
         && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -213,7 +214,7 @@ service cloud.firestore {
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'lastName', 'phoneNumber', 'countryCode', 'active', 'notes', 'groupId', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'lastName', 'phoneNumber', 'countryCode', 'active', 'notes', 'groupId', 'groupIds', 'updatedAt'])
         && (isAdmin() || existing().ownerUid == request.auth.uid);
       allow delete: if isValidId(participantId)
         && isVerifiedUser()

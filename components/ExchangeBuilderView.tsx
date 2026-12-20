@@ -65,6 +65,7 @@ import {
 import {
   createDirectoryParticipant,
   getHistoricalBlockedEdges,
+  getParticipantGroupIds,
   saveExchangeWithDetails,
   setExchangeAssignmentsLock,
   syncExchangeAssignmentMessages,
@@ -329,8 +330,9 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
 
   const groupFilteredDirectory = useMemo(() => {
     return activeDirectory.filter((p) => {
-      if (selectedGroupFilter === 'unassigned') return !(p.groupId || '').trim();
-      if (selectedGroupFilter !== 'all') return (p.groupId || '') === selectedGroupFilter;
+      const pGroups = getParticipantGroupIds(p);
+      if (selectedGroupFilter === 'unassigned') return pGroups.length === 0;
+      if (selectedGroupFilter !== 'all') return pGroups.includes(selectedGroupFilter);
       return true;
     });
   }, [activeDirectory, selectedGroupFilter]);
@@ -539,11 +541,12 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
 
     if (nextGroup === 'all') return;
 
-    const matching = activeDirectory.filter((d) =>
-      nextGroup === 'unassigned'
-        ? !(d.groupId || '').trim()
-        : (d.groupId || '') === nextGroup
-    );
+    const matching = activeDirectory.filter((d) => {
+      const dGroups = getParticipantGroupIds(d);
+      return nextGroup === 'unassigned'
+        ? dGroups.length === 0
+        : dGroups.includes(nextGroup);
+    });
     const newSnapMap = { ...snapshots };
     const ids = matching.map((d) => {
       if (!newSnapMap[d.id]) {
@@ -2652,7 +2655,9 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
                 Todos ({activeDirectory.length})
               </button>
               {groups.map((g) => {
-                const count = activeDirectory.filter((p) => (p.groupId || '') === g.id).length;
+                const count = activeDirectory.filter((p) =>
+                  getParticipantGroupIds(p).includes(g.id)
+                ).length;
                 return (
                   <button
                     key={g.id}
@@ -2677,7 +2682,7 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
                     : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
                 }`}
               >
-                Sin grupo ({activeDirectory.filter((p) => !(p.groupId || '').trim()).length})
+                Sin grupo ({activeDirectory.filter((p) => getParticipantGroupIds(p).length === 0).length})
               </button>
             </div>
           </div>

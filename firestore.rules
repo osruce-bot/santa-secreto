@@ -24,11 +24,15 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return (isSignedIn() && request.auth.token.email_verified == true)
+        || (isSignedIn() && request.auth.uid == 'bkr2ph6vq7RZHqwLcQIH2wI2Dz73' && request.auth.token.email == 'orusso@santasecreto.app');
     }
 
     function isRootAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'osruce@gmail.com';
+      return isVerifiedUser() && (
+        request.auth.token.email == 'osruce@gmail.com'
+        || (request.auth.uid == 'bkr2ph6vq7RZHqwLcQIH2wI2Dz73' && request.auth.token.email == 'orusso@santasecreto.app')
+      );
     }
 
     function isAuthorizedAdminDoc() {

@@ -33,6 +33,7 @@ import {
 } from '../utils/formatters';
 
 export const ROOT_ADMIN_EMAIL = 'osruce@gmail.com';
+export const CREDENTIAL_ADMIN_EMAIL = 'orusso@santasecreto.app';
 
 export enum OperationType {
   CREATE = 'create',
@@ -91,15 +92,21 @@ function clampStr(val: string | undefined | null, max: number): string {
 }
 
 function isRootAdminEmail(email?: string | null): boolean {
-  return (email || '').toLowerCase() === ROOT_ADMIN_EMAIL;
+  const lower = (email || '').toLowerCase();
+  return lower === ROOT_ADMIN_EMAIL || lower === CREDENTIAL_ADMIN_EMAIL;
+}
+
+function isUserSessionValid(user: typeof auth.currentUser): boolean {
+  if (!user) return false;
+  return Boolean(user.emailVerified || (user.email || '').toLowerCase() === CREDENTIAL_ADMIN_EMAIL);
 }
 
 function requireUser() {
   const user = auth.currentUser;
-  if (!user || !user.emailVerified) {
-    throw new Error('Debes iniciar sesión con una cuenta de Google verificada.');
+  if (!isUserSessionValid(user)) {
+    throw new Error('Debes iniciar sesión con un usuario autorizado.');
   }
-  return user;
+  return user!;
 }
 
 // ---------- Authorization ----------
@@ -119,7 +126,7 @@ export async function checkUserAuthorized(uid: string, email: string | null): Pr
 
 export async function syncOwnUserProfile(): Promise<void> {
   const user = auth.currentUser;
-  if (!user || !user.emailVerified || !user.email) return;
+  if (!isUserSessionValid(user) || !user?.email) return;
   const path = `users/${user.uid}`;
   try {
     const ref = doc(db, 'users', user.uid);
@@ -229,12 +236,12 @@ export function subscribeParticipantGroups(
   onError?: (err: Error) => void
 ): () => void {
   const user = auth.currentUser;
-  if (!user || !user.emailVerified) {
+  if (!isUserSessionValid(user)) {
     onData([]);
     return () => {};
   }
   const path = 'participantGroups';
-  const q = isRootAdminEmail(user.email)
+  const q = isRootAdminEmail(user!.email)
     ? query(collection(db, path))
     : query(collection(db, path), where('ownerUid', '==', user.uid));
 
@@ -336,12 +343,12 @@ export function subscribeDirectoryParticipants(
   onError?: (err: Error) => void
 ): () => void {
   const user = auth.currentUser;
-  if (!user || !user.emailVerified) {
+  if (!isUserSessionValid(user)) {
     onData([]);
     return () => {};
   }
   const path = 'participants';
-  const q = isRootAdminEmail(user.email)
+  const q = isRootAdminEmail(user!.email)
     ? query(collection(db, path))
     : query(collection(db, path), where('ownerUid', '==', user.uid));
 
@@ -500,12 +507,12 @@ export function subscribeExchanges(
   onError?: (err: Error) => void
 ): () => void {
   const user = auth.currentUser;
-  if (!user || !user.emailVerified) {
+  if (!isUserSessionValid(user)) {
     onData([]);
     return () => {};
   }
   const path = 'exchanges';
-  const q = isRootAdminEmail(user.email)
+  const q = isRootAdminEmail(user!.email)
     ? query(collection(db, path), orderBy('updatedAt', 'desc'))
     : query(collection(db, path), where('ownerUid', '==', user.uid));
 

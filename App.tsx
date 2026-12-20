@@ -36,6 +36,31 @@ export default function App() {
   const [isAuthorized, setIsAuthorized] = useState<boolean | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [hasAppAccess, setHasAppAccess] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && window.sessionStorage.getItem('santa_app_access') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleGrantAppAccess = () => {
+    try {
+      window.sessionStorage.setItem('santa_app_access', '1');
+    } catch {
+      // ignore storage errors
+    }
+    setHasAppAccess(true);
+  };
+
+  const handleRevokeAppAccess = () => {
+    try {
+      window.sessionStorage.removeItem('santa_app_access');
+    } catch {
+      // ignore storage errors
+    }
+    setHasAppAccess(false);
+  };
 
   // App navigation & UI state
   const [activeSection, setActiveSection] = useState<NavSection>('inicio');
@@ -325,6 +350,9 @@ export default function App() {
         isAuthorized={isAuthorized}
         checkingAuth={checkingAuth}
         authError={authError}
+        hasAppAccess={hasAppAccess}
+        onAppAccessGranted={handleGrantAppAccess}
+        onAppAccessRevoked={handleRevokeAppAccess}
       >
         <div className="min-h-screen flex flex-col pb-12 px-2 sm:px-4 lg:px-6 bg-gradient-to-b from-christmas-green to-[#0f3d22] overflow-x-hidden">
           {renderAlertModal()}
@@ -346,7 +374,10 @@ export default function App() {
             hasUnsavedChanges={hasUnsavedChanges}
             isSaving={isSaving}
             userEmail={user?.email || ''}
-            onSignOut={() => signOut(auth)}
+            onSignOut={() => {
+              handleRevokeAppAccess();
+              void signOut(auth);
+            }}
           />
 
           <main className="w-full flex-1">

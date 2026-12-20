@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -256,6 +257,27 @@ async function startServer() {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '64kb' }));
+
+  app.post('/api/auth-login', (req: Request, res: Response) => {
+    const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const expectedUser = (process.env.APP_LOGIN_USER || 'orusso').trim();
+    const expectedPass = process.env.APP_LOGIN_PASS || 'Zafiro641';
+
+    const bufU1 = Buffer.from(username, 'utf8');
+    const bufU2 = Buffer.from(expectedUser, 'utf8');
+    const bufP1 = Buffer.from(password, 'utf8');
+    const bufP2 = Buffer.from(expectedPass, 'utf8');
+
+    const userMatch = bufU1.length === bufU2.length && crypto.timingSafeEqual(bufU1, bufU2);
+    const passMatch = bufP1.length === bufP2.length && crypto.timingSafeEqual(bufP1, bufP2);
+
+    if (userMatch && passMatch) {
+      res.status(200).json({ ok: true });
+      return;
+    }
+    res.status(401).json({ ok: false, error: 'Usuario o contraseña incorrectos.' });
+  });
 
   app.post('/api/christmas-messages', async (req: Request, res: Response) => {
     try {

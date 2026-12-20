@@ -2,8 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { read, utils } from 'xlsx';
 import {
   AlertTriangle,
-  ChevronLeft,
-  ChevronRight,
   Download,
   FileSpreadsheet,
   FolderPlus,
@@ -79,7 +77,6 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
   const [groupFilter, setGroupFilter] = useState<'all' | 'unassigned' | string>('all');
   const [sortBy, setSortBy] = useState<'firstName' | 'lastName'>('firstName');
   const [viewMode, setViewMode] = useState<'compact' | 'normal'>('compact');
-  const [currentPage, setCurrentPage] = useState(1);
   const [busy, setBusy] = useState(false);
 
   // Group management UI
@@ -189,18 +186,6 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
         return fieldA.localeCompare(fieldB, 'es');
       });
   }, [participants, searchTerm, statusFilter, groupFilter, sortBy]);
-
-  const pageSize = viewMode === 'compact' ? 24 : 16;
-  const totalPages = Math.max(1, Math.ceil(filteredParticipants.length / pageSize));
-  const safePage = Math.min(currentPage, totalPages);
-  const paginatedParticipants = useMemo(() => {
-    const start = (safePage - 1) * pageSize;
-    return filteredParticipants.slice(start, start + pageSize);
-  }, [filteredParticipants, safePage, pageSize]);
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchTerm, statusFilter, groupFilter, sortBy, viewMode]);
 
   const handleOpenWhatsAppCard = (p: DirectoryParticipant) => {
     if (!isValidPhoneNumber(p.phoneNumber, p.countryCode)) {
@@ -955,7 +940,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
                   : 'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-4 2xl:grid-cols-5 gap-3'
               }
             >
-              {paginatedParticipants.map((p) => (
+              {filteredParticipants.map((p) => (
                 <ParticipantDirectoryCard
                   key={p.id}
                   firstName={p.firstName}
@@ -1001,39 +986,9 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
               ))}
             </div>
 
-            {/* Compact Pagination Bar */}
-            {totalPages > 1 && (
-              <div className="mt-4 pt-3 border-t border-gray-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="text-gray-600 font-bold">
-                  Mostrando {(safePage - 1) * pageSize + 1}–
-                  {Math.min(safePage * pageSize, filteredParticipants.length)} de{' '}
-                  {filteredParticipants.length} participantes
-                </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    disabled={safePage <= 1}
-                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                    className="px-2.5 py-1 rounded-lg bg-white border border-gray-300 font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-40 flex items-center gap-0.5"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5" />
-                    <span>Anterior</span>
-                  </button>
-                  <span className="px-2.5 py-1 font-bold text-christmas-green">
-                    {safePage} / {totalPages}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={safePage >= totalPages}
-                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                    className="px-2.5 py-1 rounded-lg bg-white border border-gray-300 font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-40 flex items-center gap-0.5"
-                  >
-                    <span>Siguiente</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            )}
+            <div className="mt-3 pt-2.5 border-t border-gray-200 text-xs text-gray-600 font-bold">
+              Mostrando {filteredParticipants.length} participante{filteredParticipants.length === 1 ? '' : 's'}
+            </div>
           </>
         )}
       </div>

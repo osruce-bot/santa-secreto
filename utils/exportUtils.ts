@@ -1,5 +1,3 @@
-import { utils, writeFile } from 'xlsx';
-import { jsPDF } from 'jspdf';
 import {
   AppSettings,
   DirectoryParticipant,
@@ -21,10 +19,11 @@ function commStatusLabel(status: string): string {
   return 'Pendiente de envío';
 }
 
-export function exportDirectoryToSpreadsheet(
+export async function exportDirectoryToSpreadsheet(
   participants: DirectoryParticipant[],
   format: 'xlsx' | 'csv'
-): void {
+): Promise<void> {
+  const { utils, writeFile } = await import('xlsx');
   const rows = participants.map((p) => ({
     Nombres: p.firstName,
     Apellidos: p.lastName,
@@ -41,11 +40,12 @@ export function exportDirectoryToSpreadsheet(
   writeFile(wb, filename, { bookType: format });
 }
 
-export function exportExchangeParticipantsToSpreadsheet(
+export async function exportExchangeParticipantsToSpreadsheet(
   exchange: ExchangeRecord,
   participants: ExchangeParticipantSnapshot[],
   format: 'xlsx' | 'csv'
-): void {
+): Promise<void> {
+  const { utils, writeFile } = await import('xlsx');
   const rows = participants.map((p) => ({
     Nombres: p.firstName,
     Apellidos: p.lastName,
@@ -61,10 +61,11 @@ export function exportExchangeParticipantsToSpreadsheet(
   });
 }
 
-export function exportExchangeResultsToExcel(
+export async function exportExchangeResultsToExcel(
   exchange: ExchangeRecord,
   assignments: ExchangeAssignment[]
-): void {
+): Promise<void> {
+  const { utils, writeFile } = await import('xlsx');
   const summaryRows = [
     { Campo: 'Nombre del intercambio', Valor: exchange.title },
     { Campo: 'Año', Valor: exchange.year },
@@ -91,10 +92,11 @@ export function exportExchangeResultsToExcel(
   writeFile(wb, `resultados_${exchange.year}_${exchange.id.slice(0, 8)}.xlsx`);
 }
 
-export function exportExchangeResultsToPDF(
+export async function exportExchangeResultsToPDF(
   exchange: ExchangeRecord,
   assignments: ExchangeAssignment[]
-): void {
+): Promise<void> {
+  const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   let y = 16;
 
@@ -139,7 +141,8 @@ export function exportExchangeResultsToPDF(
   doc.save(`resultados_${exchange.year}_${exchange.id.slice(0, 8)}.pdf`);
 }
 
-export function exportHistoryByYearToExcel(exchanges: ExchangeRecord[]): void {
+export async function exportHistoryByYearToExcel(exchanges: ExchangeRecord[]): Promise<void> {
+  const { utils, writeFile } = await import('xlsx');
   const rows = exchanges.map((ex) => ({
     ID: ex.id,
     Año: ex.year,

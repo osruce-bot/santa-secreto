@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { read, utils } from 'xlsx';
 import {
   AlertTriangle,
   Check,
@@ -149,6 +148,9 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
 
   // Assignments & tracking
   const [selectedGroupFilter, setSelectedGroupFilter] = useState<'all' | 'unassigned' | string>('all');
+  const [setupTab, setSetupTab] = useState<'participantes' | 'config' | 'todo'>('participantes');
+  const [showAdvancedRules, setShowAdvancedRules] = useState(false);
+  const [resultsSearch, setResultsSearch] = useState('');
   const [assignments, setAssignments] = useState<ExchangeAssignment[]>([]);
   const [resultsTab, setResultsTab] = useState<'whatsapp' | 'cards'>('whatsapp');
   const [commFilter, setCommFilter] = useState<'all' | 'pendiente' | 'abierto' | 'confirmado'>('all');
@@ -876,6 +878,7 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
     if (!file) return;
     try {
       const data = await file.arrayBuffer();
+      const { read, utils } = await import('xlsx');
       const workbook = read(data);
       const sheet = workbook.Sheets[workbook.SheetNames[0]];
       const rows = utils.sheet_to_json(sheet, { header: 1 }) as unknown[][];
@@ -1709,6 +1712,20 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
     }
   };
 
+  const handleCopyAllSummary = async () => {
+    const lines = assignments.map((a) => {
+      const receiver = privacyMode ? '••••••' : a.receiverName;
+      return `• ${a.giverName} → ${receiver} (${a.communicationStatus === 'confirmado' ? 'Avisado' : 'Pendiente'})`;
+    });
+    const text = `🎁 ${title} (${formatExchangeDateES(exchangeDate)})\n\n${lines.join('\n')}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      onNotifySaved('Resumen completo copiado al portapapeles.');
+    } catch {
+      onAlert('No se pudo copiar automáticamente al portapapeles.');
+    }
+  };
+
   const handleSaveCustomMessage = async () => {
     if (!editingAssignmentMsg) return;
     const trimmed = customMsgDraft.trim();
@@ -1869,8 +1886,14 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
     totalAssignments > 0 ? Math.round((confirmedAssignments / totalAssignments) * 100) : 0;
 
   const filteredAssignments = assignments.filter((a) => {
-    if (commFilter === 'all') return true;
-    return a.communicationStatus === commFilter;
+    if (commFilter !== 'all' && a.communicationStatus !== commFilter) return false;
+    const q = resultsSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      a.giverName.toLowerCase().includes(q) ||
+      a.receiverName.toLowerCase().includes(q) ||
+      a.giverPhone.toLowerCase().includes(q)
+    );
   });
 
   // Render PROCESSING stage (original spinner preserved)
@@ -2192,13 +2215,22 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
+                  <div className="relative min-w-[190px] flex-1 max-w-xs">
+                    <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={resultsSearch}
+                      onChange={(e) => setResultsSearch(e.target.value)}
+                      placeholder="Buscar participante..."
+                      className="w-full pl-8 pr-2.5 py-1.5 bg-white border border-gray-300 rounded-xl text-xs focus:border-christmas-green focus:outline-none"
+                    />
+                  </div>
                   {(
                     [
                       ['all', 'Todos'],
                       ['pendiente', 'Pendientes'],
-                      ['abierto', 'Abiertos'],
-                      ['confirmado', 'Confirmados'],
+                      ['confirmado', 'Avisados'],
                     ] as const
                   ).map(([val, label]) => (
                     <button
@@ -2214,11 +2246,28 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
                       {label}
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyAllSummary()}
+                    className="px-3 py-1.5 rounded-xl text-xs font-bold bg-white text-gray-700 border border-gray-300 hover:bg-gray-50 inline-flex items-center gap-1"
+                    title="Copiar lista completa de parejas al portapapeles"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Copiar resumen</span>
+                  </button>
                 </div>
 
                 {!['confirmado', 'comunicado', 'finalizado'].includes(status) && (
-                  <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl font-bold">
-                    Confirma el intercambio para registrar automáticamente quiénes ya fueron avisados.
+                  <div className="text-xs text-amber-900 bg-amber-50 border border-amber-300 px-3 py-1.5 rounded-xl font-bold flex flex-wrap items-center gap-2">
+                    <span>Confirma el intercambio para guardar quiénes ya fueron avisados.</span>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleConfirmExchange()}
+                      className="px-2.5 py-1 rounded-lg bg-christmas-green text-white hover:bg-green-800 text-[11px]"
+                    >
+                      Confirmar ahora
+                    </button>
                   </div>
                 )}
               </div>
@@ -2469,10 +2518,71 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
     );
   }
 
-  // Render SETUP stage (General Config + Directory Selection + Restrictions + Manual Pairing + Original Buttons)
+  // Render SETUP stage (Guided Steps: 1. Participantes & Grupo -> 2. Datos, Reglas & Sorteo)
   return (
-    <div className="w-full mx-auto space-y-5">
+    <div className="w-full mx-auto space-y-4">
+      {/* Guided Step Bar */}
+      <div className="bg-christmas-cream/95 rounded-2xl p-2.5 shadow-lg border-2 border-christmas-gold flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSetupTab('participantes')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+              setupTab === 'participantes'
+                ? 'bg-christmas-red text-white shadow'
+                : 'bg-white text-christmas-green border border-gray-200 hover:bg-green-50'
+            }`}
+          >
+            1. Grupo y Participantes ({selectedIds.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSetupTab('config')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+              setupTab === 'config'
+                ? 'bg-christmas-red text-white shadow'
+                : 'bg-white text-christmas-green border border-gray-200 hover:bg-green-50'
+            }`}
+          >
+            2. Fecha, Presupuesto y Sorteo
+          </button>
+          <button
+            type="button"
+            onClick={() => setSetupTab('todo')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+              setupTab === 'todo'
+                ? 'bg-christmas-green text-white shadow'
+                : 'bg-white text-gray-600 border border-gray-200 hover:bg-gray-50'
+            }`}
+          >
+            Ver todo
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {setupTab === 'participantes' && (
+            <Button
+              variant="success"
+              onClick={() => setSetupTab('config')}
+              className="text-xs px-3 py-1.5"
+            >
+              Continuar a Fecha y Sorteo →
+            </Button>
+          )}
+          {setupTab === 'config' && (
+            <button
+              type="button"
+              onClick={() => setSetupTab('participantes')}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-white text-gray-700 border border-gray-300 hover:bg-gray-50"
+            >
+              ← Volver a Participantes
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Section 4: General Configuration */}
+      {setupTab !== 'participantes' && (
       <div className="bg-christmas-cream/95 backdrop-blur rounded-3xl p-5 md:p-6 shadow-2xl border-4 border-christmas-gold">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
           <div>
@@ -2587,9 +2697,12 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
           </div>
         </div>
       </div>
+      )}
 
       {/* Section 5: Selection from Permanent Directory */}
       <div className="bg-christmas-cream/95 backdrop-blur rounded-3xl p-5 md:p-6 shadow-2xl border-4 border-christmas-gold">
+        {setupTab !== 'config' && (
+          <>
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 mb-4">
           <div className="flex items-center gap-2 flex-wrap">
             <h2 className="text-xl md:text-2xl font-bold text-christmas-green">
@@ -2842,26 +2955,23 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
                             );
                             return;
                           }
-                          openWhatsAppConversation({
-                            phoneNumber: phone,
-                            countryCode: cCode,
-                            message: '',
-                            mode: whatsappMode === 'web_single_tab' ? 'web' : whatsappMode,
+                          void navigator.clipboard.writeText(displayPhone).then(() => {
+                            onNotifySaved(`Celular de ${fullName} (${displayPhone}) copiado.`);
                           });
                         }}
                         title={
                           phoneValid
-                            ? `Abrir WhatsApp Web para ${fullName}`
+                            ? `Copiar celular de ${fullName}`
                             : 'Celular inválido o faltante'
                         }
-                        aria-label={`Abrir WhatsApp Web para ${fullName}`}
+                        aria-label={`Copiar celular de ${fullName}`}
                         className={`p-1.5 rounded-lg transition-colors ${
                           phoneValid
-                            ? 'bg-[#25D366] hover:bg-[#1fb858] text-white shadow-sm'
+                            ? 'bg-gray-100 hover:bg-emerald-600 hover:text-white text-gray-600'
                             : 'bg-gray-200 text-gray-400 hover:bg-gray-300'
                         }`}
                       >
-                        <MessageCircle className="w-3.5 h-3.5" />
+                        <Copy className="w-3.5 h-3.5" />
                       </button>
 
                       <div className="relative" onClick={(e) => e.stopPropagation()}>
@@ -2928,22 +3038,46 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
               })}
             </div>
 
-            <div className="mt-2 pt-2 border-t border-gray-200 text-xs font-bold text-gray-600 flex items-center justify-between">
+            <div className="mt-2 pt-2 border-t border-gray-200 text-xs font-bold text-gray-600 flex flex-wrap items-center justify-between gap-2">
               <span>Mostrando {filteredDirectory.length} de {activeDirectory.length} participantes activos</span>
-              <span>{selectedIds.length} seleccionados</span>
+              <div className="flex items-center gap-3">
+                <span>{selectedIds.length} seleccionados</span>
+                {setupTab === 'participantes' && (
+                  <Button
+                    variant="success"
+                    onClick={() => setSetupTab('config')}
+                    className="text-xs px-3 py-1.5"
+                  >
+                    Continuar a Fecha y Sorteo →
+                  </Button>
+                )}
+              </div>
             </div>
           </div>
         )}
+          </>
+        )}
 
-        {/* Section 10: Optional Historical & Exclusion Restrictions (ALL OFF by default) */}
+        {setupTab !== 'participantes' && (
+          <>
+        {/* Section 10: Optional Historical & Exclusion Restrictions (Collapsible) */}
         <div className="bg-white rounded-2xl p-4 border border-gray-200 mb-6 space-y-3">
-          <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => setShowAdvancedRules((v) => !v)}
+            className="w-full flex items-center justify-between text-left"
+          >
             <h3 className="text-sm font-bold text-christmas-green flex items-center gap-1.5">
               <ShieldAlert className="w-4 h-4" />
               <span>Restricciones históricas y exclusiones (opcionales)</span>
             </h3>
-            <span className="text-[11px] text-gray-500">Desactivadas por defecto</span>
-          </div>
+            <span className="text-xs font-bold text-christmas-red">
+              {showAdvancedRules ? 'Ocultar ▲' : 'Configurar ▼'}
+            </span>
+          </button>
+
+          {showAdvancedRules && (
+            <div className="space-y-3 pt-2 border-t border-gray-200">
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
@@ -3064,6 +3198,8 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
                   })}
                 </div>
               )}
+            </div>
+          )}
             </div>
           )}
         </div>
@@ -3188,6 +3324,8 @@ export const ExchangeBuilderView: React.FC<ExchangeBuilderViewProps> = ({
             💾 Guardar intercambio en Firebase
           </Button>
         </div>
+          </>
+        )}
       </div>
 
       {/* Quick Add Participant Modal */}

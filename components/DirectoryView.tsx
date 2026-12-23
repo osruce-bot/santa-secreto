@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { read, utils } from 'xlsx';
 import {
   AlertTriangle,
+  CheckSquare,
   Download,
   FileSpreadsheet,
   FolderPlus,
@@ -27,7 +27,6 @@ import {
   parsePastedContacts,
   parseSpreadsheetRows,
 } from '../utils/contactImportParser';
-import { openWhatsAppConversation } from '../utils/whatsappLauncher';
 import { exportDirectoryToSpreadsheet } from '../utils/exportUtils';
 import { ParticipantDirectoryCard } from './ParticipantDirectoryCard';
 import { IndexedPrefixCandidate, PrefixConsultationModal } from './PrefixConsultationModal';
@@ -86,6 +85,11 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
   const [renameGroupName, setRenameGroupName] = useState('');
   const [draggedParticipantId, setDraggedParticipantId] = useState<string | null>(null);
   const [dragOverGroupId, setDragOverGroupId] = useState<string | null>(null);
+
+  // Bulk selection state
+  const [bulkMode, setBulkMode] = useState(false);
+  const [bulkSelectedIds, setBulkSelectedIds] = useState<string[]>([]);
+  const [bulkTargetGroupId, setBulkTargetGroupId] = useState('');
 
   // Add/Edit form modal
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -187,7 +191,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
       });
   }, [participants, searchTerm, statusFilter, groupFilter, sortBy]);
 
-  const handleOpenWhatsAppCard = (p: DirectoryParticipant) => {
+  const handleCopyCardPhone = (p: DirectoryParticipant) => {
     if (!isValidPhoneNumber(p.phoneNumber, p.countryCode)) {
       onAlert(
         `El participante ${p.firstName} ${p.lastName} no tiene un número de celular válido registrado.`,
@@ -195,14 +199,58 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
       );
       return;
     }
-    const res = openWhatsAppConversation({
-      phoneNumber: p.phoneNumber,
-      countryCode: p.countryCode,
-      message: '',
-      mode: 'web',
-    });
-    if (res.blockedByBrowser) {
-      onAlert('El navegador bloqueó la apertura de WhatsApp Web. Permite ventanas emergentes para este sitio.');
+    onNotifySaved(`Celular de ${p.firstName} copiado al portapapeles.`);
+  };
+
+  const toggleBulkSelect = (id: string) => {
+    setBulkSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleBulkAssignGroup = async () => {
+    if (bulkSelectedIds.length === 0 || !bulkTargetGroupId) return;
+    setBusy(true);
+    try {
+      const targets = participants.filter((p) => bulkSelectedIds.includes(p.id));
+      await Promise.all(
+        targets.map((p) => {
+          const current = getParticipantGroupIds(p);
+          if (current.includes(bulkTargetGroupId)) return Promise.resolve();
+          return updateDirectoryParticipant(p.id, {
+            groupIds: [...current, bulkTargetGroupId],
+          });
+        })
+      );
+      const gName = groups.find((g) => g.id === bulkTargetGroupId)?.name || 'grupo';
+      onNotifySaved(`${targets.length} participantes agregados a "${gName}".`);
+      setBulkSelectedIds([]);
+      setBulkMode(false);
+    } catch (err) {
+      onAlert(err instanceof Error ? err.message : 'Error al asignar grupo en lote.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBulkSetActive = async (nextActive: boolean) => {
+    if (bulkSelectedIds.length === 0) return;
+    setBusy(true);
+    try {
+      await Promise.all(
+        bulkSelectedIds.map((id) =>
+          updateDirectoryParticipant(id, { active: nextActive })
+        )
+      );
+      onNotifySaved(
+        `${bulkSelectedIds.length} participantes marcados como ${nextActive ? 'activos' : 'inactivos'}.`
+      );
+      setBulkSelectedIds([]);
+      setBulkMode(false);
+    } catch (err) {
+      onAlert(err instanceof Error ? err.message : 'Error al actualizar estado en lote.');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -528,6 +576,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
     if (!file) return;
     try {
       const data = await file.arrayBuffer();
+      const { read, utils } = await import('xlsx');
       const workbook = read(data);
       const sheet = workbook.Sheets[workbook.SheetNames[0]];
       const rows = utils.sheet_to_json(sheet, { header: 1 }) as unknown[][];
@@ -578,6 +627,8 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
     }
 
     setBusy(true);
+    const activeGroupForImport =
+      groupFilter !== 'all' && groupFilter !== 'unassigned' ? groupFilter : '';
     try {
       const count = await bulkCreateDirectoryParticipants(
         selected.map((r) => ({
@@ -587,10 +638,18 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
           phoneNumber: r.phoneNumber,
           notes: r.notes,
           active: true,
+          groupId: activeGroupForImport,
         }))
       );
       setPreviewRows(null);
-      onNotifySaved(`Se importaron ${count} participantes al directorio.`);
+      const targetGroupName = activeGroupForImport
+        ? groups.find((g) => g.id === activeGroupForImport)?.name
+        : null;
+      onNotifySaved(
+        targetGroupName
+          ? `Se importaron ${count} participantes al grupo "${targetGroupName}".`
+          : `Se importaron ${count} participantes al directorio.`
+      );
     } catch (err) {
       onAlert(err instanceof Error ? err.message : 'Error durante la importación masiva.');
     } finally {
@@ -895,36 +954,124 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
             <option value="lastName">Ordenar A–Z por Apellido</option>
           </select>
 
-          {/* Compact vs Normal View Toggle */}
-          <div className="lg:col-span-2 flex bg-gray-100 p-0.5 rounded-xl border border-gray-200">
+          {/* Compact vs Normal View Toggle + Bulk Mode */}
+          <div className="lg:col-span-2 flex items-center gap-1.5">
+            <div className="flex-1 flex bg-gray-100 p-0.5 rounded-xl border border-gray-200">
+              <button
+                type="button"
+                onClick={() => setViewMode('compact')}
+                title="Vista compacta"
+                className={`flex-1 px-2 py-1 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-colors ${
+                  viewMode === 'compact'
+                    ? 'bg-christmas-green text-white shadow-sm'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>Compacta</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('normal')}
+                title="Vista normal"
+                className={`flex-1 px-2 py-1 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-colors ${
+                  viewMode === 'normal'
+                    ? 'bg-christmas-green text-white shadow-sm'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                <Rows3 className="w-3.5 h-3.5" />
+                <span>Normal</span>
+              </button>
+            </div>
             <button
               type="button"
-              onClick={() => setViewMode('compact')}
-              title="Vista compacta"
-              className={`flex-1 px-2 py-1 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-colors ${
-                viewMode === 'compact'
-                  ? 'bg-christmas-green text-white shadow-sm'
-                  : 'text-gray-600 hover:text-gray-900'
+              onClick={() => {
+                setBulkMode((v) => !v);
+                setBulkSelectedIds([]);
+              }}
+              title="Selección múltiple para acciones en lote"
+              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border inline-flex items-center gap-1 transition-colors ${
+                bulkMode
+                  ? 'bg-christmas-red text-white border-christmas-red shadow-sm'
+                  : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
               }`}
             >
-              <LayoutGrid className="w-3.5 h-3.5" />
-              <span>Compacta</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('normal')}
-              title="Vista normal"
-              className={`flex-1 px-2 py-1 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-colors ${
-                viewMode === 'normal'
-                  ? 'bg-christmas-green text-white shadow-sm'
-                  : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              <Rows3 className="w-3.5 h-3.5" />
-              <span>Normal</span>
+              <CheckSquare className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">Lote</span>
             </button>
           </div>
         </div>
+
+        {/* Bulk Actions Bar */}
+        {bulkMode && (
+          <div className="mb-3 p-3 rounded-2xl bg-emerald-50 border-2 border-christmas-green/40 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-christmas-green">
+              <span>{bulkSelectedIds.length} seleccionados</span>
+              <button
+                type="button"
+                onClick={() => setBulkSelectedIds(filteredParticipants.map((p) => p.id))}
+                className="px-2 py-1 rounded-lg bg-white border border-christmas-green/30 hover:bg-green-100"
+              >
+                Seleccionar visibles ({filteredParticipants.length})
+              </button>
+              {bulkSelectedIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setBulkSelectedIds([])}
+                  className="px-2 py-1 rounded-lg bg-white border border-gray-300 text-gray-600 hover:bg-gray-100"
+                >
+                  Limpiar
+                </button>
+              )}
+            </div>
+
+            {bulkSelectedIds.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                {groups.length > 0 && (
+                  <div className="flex items-center gap-1">
+                    <select
+                      value={bulkTargetGroupId}
+                      onChange={(e) => setBulkTargetGroupId(e.target.value)}
+                      className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-white border border-gray-300"
+                    >
+                      <option value="">Elegir grupo...</option>
+                      {groups.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name}
+                        </option>
+                      ))}
+                    </select>
+                    <Button
+                      variant="success"
+                      disabled={busy || !bulkTargetGroupId}
+                      onClick={() => void handleBulkAssignGroup()}
+                      className="text-xs px-3 py-1.5"
+                    >
+                      Agregar al grupo
+                    </Button>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleBulkSetActive(true)}
+                  className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-white border border-green-300 text-green-800 hover:bg-green-100"
+                >
+                  Activar
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleBulkSetActive(false)}
+                  className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-white border border-gray-300 text-gray-700 hover:bg-gray-100"
+                >
+                  Desactivar
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Participant Responsive Card Grid */}
         {filteredParticipants.length === 0 ? (
@@ -955,7 +1102,10 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
                   registrationLabel={formatTimestampLima(p.createdAt)}
                   isDuplicate={duplicateParticipantIds.has(p.id)}
                   viewMode={viewMode}
-                  draggable={groups.length > 0}
+                  selectable={bulkMode}
+                  selected={bulkSelectedIds.includes(p.id)}
+                  onToggleSelect={() => toggleBulkSelect(p.id)}
+                  draggable={!bulkMode && groups.length > 0}
                   onDragStart={(e) => {
                     e.dataTransfer.setData('text/plain', p.id);
                     e.dataTransfer.effectAllowed = 'move';
@@ -966,7 +1116,7 @@ export const DirectoryView: React.FC<DirectoryViewProps> = ({
                     setDragOverGroupId(null);
                   }}
                   disabled={busy}
-                  onWhatsAppClick={() => handleOpenWhatsAppCard(p)}
+                  onCopyPhone={() => handleCopyCardPhone(p)}
                   menuItems={[
                     {
                       label: 'Editar participante',

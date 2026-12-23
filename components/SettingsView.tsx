@@ -64,6 +64,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [newUserUid, setNewUserUid] = useState('');
   const [newUserEmail, setNewUserEmail] = useState('');
   const [newUserName, setNewUserName] = useState('');
+  const [showSecurityAdvanced, setShowSecurityAdvanced] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const backupInputRef = useRef<HTMLInputElement>(null);
@@ -338,20 +339,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </div>
 
-      {/* Security & Authorized Users */}
-      <div className="bg-christmas-cream/95 backdrop-blur rounded-3xl p-6 md:p-8 shadow-2xl border-4 border-christmas-gold space-y-4">
-        <div className="flex items-center gap-2">
-          <Shield className="w-5 h-5 text-christmas-green" />
-          <h3 className="text-xl font-bold text-christmas-green">
-            Seguridad y usuarios autorizados
-          </h3>
-        </div>
+      {/* Security & Authorized Users (Collapsible) */}
+      <div className="bg-christmas-cream/95 backdrop-blur rounded-3xl p-5 md:p-6 shadow-2xl border-4 border-christmas-gold space-y-3">
+        <button
+          type="button"
+          onClick={() => setShowSecurityAdvanced((v) => !v)}
+          className="w-full flex items-center justify-between gap-2 text-left"
+        >
+          <div className="flex items-center gap-2">
+            <Shield className="w-5 h-5 text-christmas-green" />
+            <h3 className="text-lg font-bold text-christmas-green">
+              Seguridad y sesión ({userEmail})
+            </h3>
+          </div>
+          <span className="text-xs font-bold text-christmas-red">
+            {showSecurityAdvanced ? 'Ocultar ▲' : 'Ver detalles ▼'}
+          </span>
+        </button>
 
-        <div className="bg-white p-3 rounded-xl border border-gray-200 text-xs text-gray-700">
-          Sesión actual: <strong>{userEmail}</strong> | UID: <code>{userUid}</code>
-        </div>
+        {showSecurityAdvanced && (
+          <div className="space-y-4 pt-2 border-t border-gray-200">
+            <div className="bg-white p-3 rounded-xl border border-gray-200 text-xs text-gray-700">
+              Sesión actual: <strong>{userEmail}</strong> | UID: <code>{userUid}</code>
+            </div>
 
-        {isRoot ? (
+            {isRoot ? (
           <>
             <form
               onSubmit={handleAddAuthorizedUser}
@@ -435,8 +447,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </>
         ) : (
           <p className="text-xs text-gray-600">
-            Solo el administrador principal ({ROOT_ADMIN_EMAIL}) puede gestionar usuarios autorizados adicionales.
+            Acceso activo con credenciales de administrador.
           </p>
+        )}
+          </div>
         )}
       </div>
     </div>
